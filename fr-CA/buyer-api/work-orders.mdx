@@ -219,6 +219,8 @@ curl -X POST "$BASE/v1/buyer/work_order/work_orders/status_update/work_reviewed_
 
 Chaque action de statut retourne le bon de travail mis à jour dans l'enveloppe standard.
 
+`work_reviewed_and_completed` peut retourner un statut autre que `WorkReviewedAndCompleted` lorsque le bon de travail a une facture du fournisseur. Si la facture est déjà publiée, le bon de travail passe au statut qui lui correspond : `PaymentMade` pour une facture `paid`, et `Invoiced` pour tout autre statut publié. Si OpenWrench publie automatiquement un brouillon de facture à l'achèvement, le bon de travail passe à `Invoiced`. Sans facture, avec une facture `draft` qui n'est pas publiée automatiquement ou avec une facture `void`, le statut reste `WorkReviewedAndCompleted`. Dans tous les cas, `displayStatus` vaut `Completed`.
+
 ### Verrou d'annulation pendant qu'un technicien est sur place
 
 Les entreprises peuvent activer un verrou d'annulation qui garde les bons de travail ouverts pendant qu'un technicien est sur place. Avec le verrou activé, OpenWrench rejette toute annulation avec `409 Conflict` si un technicien est activement arrivé (check-in) sur l'un des appels de service du bon de travail. Cela couvre les visites du bon de travail lui-même et les visites de ses bons de travail sous-traités. OpenWrench bloque de la même façon l'annulation d'un sous-contrat dont le statut se propage au bon de travail racine, et n'enregistre rien sur aucun des deux bons.
@@ -255,6 +257,8 @@ Valeurs de `status` que vous verrez et définirez via l'API :
 | `PartsRequested`, `PartsOnOrder`, `PartsReceived` | Fournisseur | Approvisionnement de pièces en cours. |
 | `WaitingForReview` | Fournisseur | Travail terminé, en attente de votre révision. |
 | `WorkReviewedAndCompleted` | Acheteur | Vous avez révisé et clôturé le travail. |
+| `Invoiced` | Système | Complété, avec une facture du fournisseur publiée qui n'est pas encore payée. |
+| `PaymentMade` | Système | Complété, et la facture du fournisseur est payée. |
 | `WorkUnsatisfactory` | Acheteur | Vous avez refusé le travail complété. |
 | `CancelledWithReason` | Acheteur | Annulé. |
 
