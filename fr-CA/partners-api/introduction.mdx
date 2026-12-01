@@ -52,7 +52,7 @@ Erreurs :
 { "message": "Human-readable message", "type": "NotFoundException", "status": "error", "traceId": "abc123def45" }
 ```
 
-`401` signifie une clé manquante ou invalide; `400` couvre les entrées incorrectes, les filtres invalides et les refus de permission; `429` correspond à la limite de débit.
+`401` signifie une clé manquante ou invalide; `400` couvre les entrées incorrectes, les filtres invalides et les refus de permission; `403` signifie que l'en-tête `X-Facility-Id` désigne un établissement où vous ne pouvez pas agir; `429` correspond à la limite de débit.
 
 ## Pagination et filtrage {#pagination-and-filtering}
 
