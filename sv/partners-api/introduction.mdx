@@ -52,7 +52,7 @@ Fel:
 { "message": "Human-readable message", "type": "NotFoundException", "status": "error", "traceId": "abc123def45" }
 ```
 
-`401` betyder att en nyckel saknas eller är ogiltig; `400` täcker felaktig indata, felaktiga filter och behörighetsavslag; `429` är hastighetsgränsen.
+`401` betyder att en nyckel saknas eller är ogiltig; `400` täcker felaktig indata, felaktiga filter och behörighetsavslag; `403` betyder att headern `X-Facility-Id` anger en anläggning där du inte får agera; `429` är hastighetsgränsen.
 
 ## Paginering och filtrering {#pagination-and-filtering}
 
