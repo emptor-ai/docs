@@ -236,7 +236,8 @@ cd_arg() {
     q=${quoted[${BASH_REMATCH[1]}]}
     dir=${q:1:${#q}-2}
   fi
-  dir=${dir/#\~/"$HOME"}
+  # An unquoted ~ is $HOME (a quoted one is literal), and `\ ` is an escaped space.
+  [ -z "$q" ] && dir=${dir/#\~/"$HOME"} && dir=${dir//\\ / }
   # `cd -` returns to the directory before the last `cd` in this command; earlier ones can't be known here.
   if [ "$dir" = - ]; then
     [ -n "$prev_dir" ] || block "simplify-gate can't resolve \`cd -\`; use the directory path, then commit."
@@ -273,8 +274,8 @@ subshell_cd_re='\(([^)]*[;&|{])?[[:space:]]*(cd|pushd)([[:space:]][^)]*)?\)'
 or_cd_re='\|\|[[:space:]({]*(cd|pushd)([[:space:]]|$)'
 [[ $before =~ $or_cd_re ]] && block "simplify-gate can't tell which \`cd\` in an \`||\` chain runs; use one \`cd dir && git commit\`."
 prev_dir=""
-cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+(-[LPe@]+|--))*[[:space:]]+(-|[^-[:space:];&|)][^[:space:];&|)]*))?([[:space:];&|)]|\$)" 6
-cd_each "$opts" '-C[[:space:]]+([^[:space:]]+)' 1
+cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+(-[LPe@]+|--))*[[:space:]]+(-|([^-[:space:];&|)\\]|\\.)([^[:space:];&|)\\]|\\.)*))?([[:space:];&|)]|\$)" 6
+cd_each "$opts" '-C[[:space:]]+(([^[:space:]\\]|\\.)+)' 1
 
 repo_info || exit 0
 [ -f "$git_dir/MERGE_HEAD" ] && exit 0
