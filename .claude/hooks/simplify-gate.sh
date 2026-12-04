@@ -190,7 +190,7 @@ redirect+=" settings, --git-dir, --work-tree, core.worktree); commit from inside
 before=${masked%%"$match"*}
 chdir_re='(^|[;&|(`{[:space:]/])(env|sudo)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(-[[:alnum:]]*[CD]|--chdir)'
 # Only the wrapper part counts: git's own -C comes after `git` and is resolved below.
-[[ $before$wrapper_part =~ $chdir_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\` or \`sudo -D\`, so simplify-gate can resolve the repo."
+[[ $(unquote "$before$wrapper_part") =~ $chdir_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\` or \`sudo -D\`, so simplify-gate can resolve the repo."
 env_re='(^|[[:space:];&|(])(GIT_[A-Z_]+)='
 safe_env='^GIT_((AUTHOR|COMMITTER)_[A-Z]+|EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|SSH_COMMAND)$'
 rest=$masked
