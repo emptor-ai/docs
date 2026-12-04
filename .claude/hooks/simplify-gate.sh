@@ -36,7 +36,8 @@ repo_info() { { read -r git_dir && read -r top; } < <(git rev-parse --absolute-g
 # Also sets head, head_tree, worktree and staged.
 content_key() {
   local idx="$git_dir/simplify-index.$$" status index_tree diverged
-  cp "$git_dir/index" "$idx" 2>/dev/null
+  # -p keeps the mtime git uses to spot racily-clean entries (edited in the same second they were staged).
+  cp -p "$git_dir/index" "$idx" 2>/dev/null
   worktree=$(export GIT_INDEX_FILE=$idx; git add -A :/ >/dev/null 2>&1 && git write-tree)
   status=$?
   rm -f "$idx"
@@ -105,7 +106,7 @@ masked=${masked//$'\n'/;}
 # A command in command position: after a separator, a control keyword, env assignments or a wrapper (with options),
 # here `git` (optionally path-qualified) with optional global options.
 opts_re='(([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*)'
-wrapper="(env|command|exec|time|sudo|nice)${opts_re}"
+wrapper="([^[:space:];&|()]*/)?(env|command|exec|time|sudo|nice)${opts_re}"
 cmd_pos="(^|[;&|(\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
@@ -146,13 +147,19 @@ done
 # (`printf x >> f && git commit -am x`) must run in its own Bash call. `cd`, plain `git add` and read-only commands
 # are fine.
 # Drop harmless redirections (2>&1, >/dev/null) first, so they don't hide a `cd` from the repo resolution below.
-[[ $before == *'>'* ]] && before=$(sed -E 's/[0-9]*>&[0-9-]+//g; s/&?[0-9]*>>?[[:space:]]*\/dev\/null//g' <<<"$before")
+harmless_redirects='s/(^|[[:space:]])[0-9]*>&[0-9-]+/\1/g; s/(^|[[:space:]])&?[0-9]*>>?[[:space:]]*\/dev\/null/\1/g'
+[[ $before == *'>'* ]] && before=$(sed -E "$harmless_redirects" <<<"$before")
+# The commit's own redirections run before git does, so `git commit -am x > tracked` would commit the truncation.
+commit_cmd=${masked#*"$match"}
+[[ $commit_cmd == *'>'* ]] && commit_cmd=$(sed -E "$harmless_redirects" <<<" $commit_cmd")
+[[ ${commit_cmd%%[;&|]*} == *'>'* ]] &&
+  block "Redirect \`git commit\` output only to /dev/null or another descriptor, so simplify-gate sees what it commits."
 steps=$before
 for sep in '&&' '||' '|' '&'; do steps=${steps//"$sep"/;}; done
 read_only="(cd|pushd|pwd|ls|cat|grep|wc|head|tail|echo|printf|true|test|\\[|${git_bin}${opts_re}[[:space:]]+(status|diff|log|show|rev-parse|ls-files|branch|remote))([[:space:]][^>]*)?"
 git_add="${git_bin}${opts_re}[[:space:]]+add([[:space:]]+(-[Auv]+|--all|--update|--verbose|--|[^-[:space:]>][^[:space:]>]*))*"
 safe_step="^[[:space:]({]*(${read_only}|${git_add})?[[:space:])}]*\$"
-output_re='git.*--output(=|[[:space:]]|$)'
+output_re='git.*--output(=|__q|[[:space:]]|$)'
 IFS=';' read -ra steps <<<"$steps"
 for step in "${steps[@]}"; do
   # Double-quoted arguments still run substitutions, so look inside them too (single pass, never rescanning).
@@ -164,7 +171,7 @@ for step in "${steps[@]}"; do
   done
   expanded+=$rest; expanded=${expanded//'\$'/}; expanded=${expanded//'\`'/}
   [[ $step =~ $safe_step && ! $step =~ $output_re && $expanded != *'$('* &&
-    $expanded != *'`'* && $expanded != *'<('* ]] ||
+    $expanded != *'`'* && $step != *'<('* ]] ||
     block "Run \`git commit\` in its own Bash call (leading \`cd\`, plain \`git add\` or read-only commands are fine), so simplify-gate sees what it commits: $step"
 done
 
