@@ -153,10 +153,12 @@ commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
 # Substitutions ($(...) / `...`) run even inside double quotes, in shell programs and in unquoted here-documents
 # alike. Fail closed: any one whose text has `git` and then `commit` counts.
 subst_commit=""
-subst_word_re='(^|[^[:alnum:]_.-])git([^[:alnum:]_.-][^;|]*)?[^[:alnum:]_-]commit([^[:alnum:]_-]|$)'
-# Escaped markers (\$( and \`) are literal text, e.g. Markdown code spans in a PR body.
-bodies=$shell_bodies$expanded_bodies
+subst_word_re='(^|[^[:alnum:]_.-])git([^[:alnum:]_.-]([^;&|]|&[^&;|])*)?[^[:alnum:]_-]commit([^[:alnum:]_-]|$)'
+# Escaped markers (\$( and \`) are literal text, e.g. Markdown code spans in a PR body, unless a shell then runs
+# the result, so only drop them from bodies no shell reads.
+bodies=$expanded_bodies
 bodies=${bodies//'\\'/}; bodies=${bodies//'\$'/}; bodies=${bodies//'\`'/}
+bodies=$shell_bodies$bodies
 rest=$bodies
 while [[ $rest == *'$('* ]]; do rest=${rest#*'$('}; [[ ${rest%%')'*} =~ $subst_word_re ]] && subst_commit=1; done
 rest=$bodies
