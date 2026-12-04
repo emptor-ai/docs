@@ -108,6 +108,7 @@ if [[ $masked == *'<<'* ]]; then
     if [ -n "$heredoc_end" ]; then
       shell_probe=$line
       while [[ $shell_probe =~ $quote_re ]]; do shell_probe=${shell_probe/"${BASH_REMATCH[1]}"/__q__}; done
+      shell_probe=" $shell_probe"; shell_probe=${shell_probe%%[[:space:]]#*}
       [[ $shell_probe =~ $shell_word_re ]] && to_shell=1
       [[ $line =~ $quoted_delim_re ]] || expanding=1
     fi
@@ -152,11 +153,13 @@ commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
 # Substitutions ($(...) / `...`) run even inside double quotes, in shell programs and in unquoted here-documents
 # alike. Fail closed: any one whose text has `git` and then `commit` counts.
 subst_commit=""
-subst_word_re='(^|[^[:alnum:]_.-])git([^[:alnum:]_.-][^;&|]*)?[^[:alnum:]_-]commit([^[:alnum:]_-]|$)'
-for rest in "$shell_bodies$expanded_bodies"; do
-  while [[ $rest == *'$('* ]]; do rest=${rest#*'$('}; [[ ${rest%%')'*} =~ $subst_word_re ]] && subst_commit=1; done
-done
-rest=$shell_bodies$expanded_bodies
+subst_word_re='(^|[^[:alnum:]_.-])git([^[:alnum:]_.-][^;|]*)?[^[:alnum:]_-]commit([^[:alnum:]_-]|$)'
+# Escaped markers (\$( and \`) are literal text, e.g. Markdown code spans in a PR body.
+bodies=$shell_bodies$expanded_bodies
+bodies=${bodies//'\\'/}; bodies=${bodies//'\$'/}; bodies=${bodies//'\`'/}
+rest=$bodies
+while [[ $rest == *'$('* ]]; do rest=${rest#*'$('}; [[ ${rest%%')'*} =~ $subst_word_re ]] && subst_commit=1; done
+rest=$bodies
 while [[ $rest == *'`'*'`'* ]]; do rest=${rest#*'`'}; [[ ${rest%%'`'*} =~ $subst_word_re ]] && subst_commit=1; rest=${rest#*'`'}; done
 while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_REMATCH[1]}"/__q__}; done
 [[ -n $subst_commit || ( -n $shell_bodies && $shell_bodies =~ $commit_re ) ]] &&
@@ -166,7 +169,9 @@ while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_R
 nested_re="${cmd_pos}(([^[:space:];&|()]*/)?(bash|sh|zsh|dash)${opts_re}[[:space:]]+-[[:alpha:]]*c[[:alpha:]]*|eval)([[:space:]]+--)?[[:space:]]+[$]?__q([0-9]+)__"
 # A here-string program (`bash <<< "git commit ..."`) is the same thing.
 herestring_re="${cmd_pos}([^[:space:];&|()]*/)?(bash|sh|zsh|dash)${opts_re}[[:space:]]*<<<[[:space:]]*[$]?__q([0-9]+)__"
-for re in "$nested_re" "$herestring_re"; do
+# So is `env -S "git commit ..."`, which splits the string into a command.
+env_split_re="${cmd_pos}([^[:space:];&|()]*/)?env([[:space:]]+-[^[:space:]]*)*[[:space:]]+(-[[:alnum:]]*S|--split-string=?)[[:space:]]*[$]?__q([0-9]+)__"
+for re in "$nested_re" "$herestring_re" "$env_split_re"; do
   rest=$masked
   while [[ $rest =~ $re ]]; do
     rest=${rest#*"${BASH_REMATCH[0]}"}
@@ -190,7 +195,7 @@ redirect+=" settings, --git-dir, --work-tree, core.worktree); commit from inside
 before=${masked%%"$match"*}
 chdir_re='(^|[;&|(`{[:space:]/])(env|sudo)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(-[[:alnum:]]*[CD]|--chdir)'
 # Only the wrapper part counts: git's own -C comes after `git` and is resolved below.
-[[ $(unquote "$before$wrapper_part") =~ $chdir_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\` or \`sudo -D\`, so simplify-gate can resolve the repo."
+[[ $(unquote "$wrapper_part") =~ $chdir_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\` or \`sudo -D\`, so simplify-gate can resolve the repo."
 env_re='(^|[[:space:];&|(])(GIT_[A-Z_]+)='
 safe_env='^GIT_((AUTHOR|COMMITTER)_[A-Z]+|EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|SSH_COMMAND)$'
 rest=$masked
