@@ -13,7 +13,7 @@ case $input in
   *'"PreToolUse"'*) [[ $input == *commit* ]] || exit 0 ;;
   *'"UserPromptSubmit"'*)
     # A new prompt ends any turn whose Stop never ran (an API error, say), so drop its unpinned run.
-    simplify_prompt_re='"prompt":"[[:space:]]*/simplify([[:space:]"]|\\[nt])'
+    simplify_prompt_re='"prompt":"([[:space:]]|\\[nrt])*/simplify([[:space:]"]|\\[nrt])'
     if [[ ! $input =~ $simplify_prompt_re ]]; then
       [[ $input =~ \"session_id\":\"([A-Za-z0-9_-]+)\" ]] && rm -f "${TMPDIR:-/tmp}/claude-simplify-pending-${BASH_REMATCH[1]}"
       exit 0
@@ -85,7 +85,7 @@ continuation=$'\\\n'
 masked=${cmd//"$continuation"/ }
 if [[ $masked == *'<<'* ]]; then
   lines=$masked masked="" heredoc_end="" to_shell="" shell_bodies=""
-  shell_heredoc_re='(^|[;&|({])[[:space:]]*(([^[:space:];&|()]*/)?(env|command|exec|nohup|sudo|nice|time)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]+)?([^[:space:];&|()]*/)?(bash|sh|zsh|dash)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]*<<'
+  shell_heredoc_re='(^|[;&|({])[[:space:]]*(([^[:space:];&|()]*/)?(env|command|builtin|exec|nohup|sudo|nice|time|timeout)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]+)?([^[:space:];&|()]*/)?(bash|sh|zsh|dash)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]*<<'
   heredoc_re='(^|[^<])<<-?[[:space:]]*([^[:space:];&|<>()]+)'
   while IFS= read -r line; do
     if [ -n "$heredoc_end" ]; then
@@ -147,6 +147,8 @@ commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
 subst_commit=""
 subst_has_commit() {
   local seg=";$1"
+  # Comments first, so an apostrophe in one can't pair with a later quote.
+  [[ $seg == *'#'* ]] && seg=$(sed -E 's/(^|[;[:space:]])#[^;]*/\1/g' <<<"$seg")
   while [[ $seg =~ $quote_re ]]; do seg=${seg/"${BASH_REMATCH[1]}"/__q__}; done
   [[ $seg =~ $commit_re ]] && subst_commit=1
 }
@@ -274,7 +276,7 @@ subshell_cd_re='\(([^)]*[;&|{])?[[:space:]]*(cd|pushd)([[:space:]][^)]*)?\)'
 or_cd_re='\|\|[[:space:]({]*(cd|pushd)([[:space:]]|$)'
 [[ $before =~ $or_cd_re ]] && block "simplify-gate can't tell which \`cd\` in an \`||\` chain runs; use one \`cd dir && git commit\`."
 prev_dir=""
-cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+(-[LPe@]+|--))*[[:space:]]+(-|([^-[:space:];&|)\\]|\\.)([^[:space:];&|)\\]|\\.)*))?([[:space:];&|)]|\$)" 6
+cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+(-[LPe@]+|--))*[[:space:]]+(-|([^-[:space:];&|)\\\\]|\\\\.)([^[:space:];&|)\\\\]|\\\\.)*))?([[:space:];&|)]|\$)" 6
 cd_each "$opts" '-C[[:space:]]+(([^[:space:]\\]|\\.)+)' 1
 
 repo_info || exit 0
