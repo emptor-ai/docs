@@ -84,7 +84,7 @@ continuation=$'\\\n'
 masked=${cmd//"$continuation"/ }
 if [[ $masked == *'<<'* ]]; then
   lines=$masked masked="" heredoc_end="" to_shell="" shell_bodies=""
-  shell_heredoc_re='(^|[;&|({])[[:space:]]*([^[:space:];&|()]*/)?(bash|sh|zsh|dash)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]*<<'
+  shell_heredoc_re='(^|[;&|({])[[:space:]]*(([^[:space:];&|()]*/)?(env|command|exec|nohup|sudo|nice|time)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]+)?([^[:space:];&|()]*/)?(bash|sh|zsh|dash)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]*<<'
   heredoc_re='(^|[^<])<<-?[[:space:]]*([^[:space:];&|<>()]+)'
   while IFS= read -r line; do
     if [ -n "$heredoc_end" ]; then
@@ -120,8 +120,8 @@ while [[ $masked =~ $quote_re ]]; do
   quoted+=("${BASH_REMATCH[1]}")
   masked=${masked/"${BASH_REMATCH[1]}"/__q$((${#quoted[@]} - 1))__}
 done
-# A quoted option token ("-C", "--git-dir=x") is the same option to the shell, so put those back unquoted.
-option_token_re='^-[^[:space:];&|<>()$`]*$'
+# A quoted plain word ("commit", "-C", "/usr/bin/git") is the same word to the shell, so put those back unquoted.
+option_token_re="^[^[:space:];&|<>()\$\`\"'\\\\]+\$"
 for i in "${!quoted[@]}"; do
   q=${quoted[i]}; q=${q:1:${#q}-2}
   [[ $q =~ $option_token_re ]] && masked=${masked//"__q${i}__"/"$q"}
@@ -132,14 +132,17 @@ masked=${masked//$'\n'/;}
 
 # A command in command position: after a separator, a control keyword, env assignments or a wrapper (with options),
 # here `git` (optionally path-qualified) with optional global options.
-opts_re='(([[:space:]]+-[^[:space:];&|()]*([[:space:]]+[^-[:space:];&|()][^[:space:];&|()]*)?)*)'
+# Options, with values; a quoted token left masked (it has spaces or `$`) counts as an option.
+opts_re='(([[:space:]]+(-[^[:space:];&|()]*|__q[0-9]+__)([[:space:]]+[^-[:space:];&|()][^[:space:];&|()]*)?)*)'
 wrapper="([^[:space:];&|()]*/)?((env|command|exec|time|sudo|nice|nohup)${opts_re}|timeout${opts_re}[[:space:]]+[0-9.]+[smhd]?)"
 cmd_pos="(^|[;&|()\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\\\.)*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${opts_re}${commit_tail}"
+# Check with quotes masked, and raw with substitutions opened as commands (x="$(git commit ...)").
+raw_bodies=${shell_bodies//'$('/;}; raw_bodies=${raw_bodies//'`'/;}
 while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_REMATCH[1]}"/__q__}; done
-[[ -n $shell_bodies && $shell_bodies =~ $commit_re ]] &&
+[[ -n $shell_bodies && ( $shell_bodies =~ $commit_re || $raw_bodies =~ $commit_re ) ]] &&
   block "Run \`git commit\` directly, not through a shell reading a here-document, so simplify-gate can check it."
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
