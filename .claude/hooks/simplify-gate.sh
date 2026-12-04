@@ -78,14 +78,13 @@ quote_re="(\"[^\"]*\"|'[^']*')"
 continuation=$'\\\n'
 masked=${cmd//"$continuation"/ }
 if [[ $masked == *'<<'* ]]; then
-  lines=$masked masked="" heredoc_end="" to_shell=""
-  shell_heredoc_re='(^|[;&|({[:space:]/])(bash|sh|zsh|dash)([[:space:]]+-[^[:space:]]+)*[[:space:]]*<<'
+  lines=$masked masked="" heredoc_end="" to_shell="" shell_bodies=""
+  shell_heredoc_re='(^|[;&|({[:space:]/])(bash|sh|zsh|dash)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]*<<'
   heredoc_re='(^|[^<])<<-?[[:space:]]*([^[:space:];&|<>()]+)'
   while IFS= read -r line; do
     if [ -n "$heredoc_end" ]; then
-      # A here-document fed to a shell is a program, not text.
-      [[ -n $to_shell && $line == *git*commit* ]] &&
-        block "Run \`git commit\` directly, not through a shell reading a here-document, so simplify-gate can check it."
+      # A here-document fed to a shell is a program, not text; it's checked for commits below.
+      [ -n "$to_shell" ] && shell_bodies+="$line;"
       [[ $line =~ ^[[:space:]]*"$heredoc_end"[[:space:]]*$ ]] && heredoc_end=""
       continue
     fi
@@ -100,6 +99,16 @@ if [[ $masked == *'<<'* ]]; then
   done <<<"$lines"
 fi
 quoted=()
+# Prints $1 with quote placeholders restored as their unquoted text, in one left-to-right pass.
+unquote() {
+  local rest=$1 out="" q
+  while [[ $rest =~ __q([0-9]+)__ ]]; do
+    q=${quoted[${BASH_REMATCH[1]}]}
+    out+=${rest%%"${BASH_REMATCH[0]}"*}${q:1:${#q}-2}
+    rest=${rest#*"${BASH_REMATCH[0]}"}
+  done
+  echo "$out$rest"
+}
 while [[ $masked =~ $quote_re ]]; do
   quoted+=("${BASH_REMATCH[1]}")
   masked=${masked/"${BASH_REMATCH[1]}"/__q$((${#quoted[@]} - 1))__}
@@ -110,12 +119,15 @@ masked=${masked//$'\n'/;}
 
 # A command in command position: after a separator, a control keyword, env assignments or a wrapper (with options),
 # here `git` (optionally path-qualified) with optional global options.
-opts_re='(([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*)'
+# An option may be quoted ("--git-dir=x" is a placeholder by now).
+opts_re='(([[:space:]]+(-|__q[0-9]+__)[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*)'
 wrapper="([^[:space:];&|()]*/)?(env|command|exec|time|sudo|nice)${opts_re}"
-cmd_pos="(^|[;&|(\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\\\.)*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
+cmd_pos="(^|[;&|()\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\\\.)*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${opts_re}${commit_tail}"
+[[ -n $shell_bodies && $shell_bodies =~ $commit_re ]] &&
+  block "Run \`git commit\` directly, not through a shell reading a here-document, so simplify-gate can check it."
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
 nested_re="${cmd_pos}(([^[:space:];&|()]*/)?(bash|sh|zsh|dash)${opts_re}[[:space:]]+-[[:alpha:]]*c[[:alpha:]]*|eval)([[:space:]]+--)?[[:space:]]+[$]?__q([0-9]+)__"
@@ -136,7 +148,7 @@ wrapper_part=${match%"${BASH_REMATCH[0]}"}
 # Git settings that point the commit somewhere else (GIT_DIR, GIT_INDEX_FILE, --work-tree, core.worktree, ...).
 redirect="simplify-gate can't check commits that redirect git (GIT_* variables other than author/committer/editor"
 redirect+=" settings, --git-dir, --work-tree, core.worktree); commit from inside the repo."
-[[ $opts =~ --(git-dir|work-tree)|core\.worktree ]] && block "$redirect"
+[[ $(unquote "$opts") =~ --(git-dir|work-tree)|core\.worktree ]] && block "$redirect"
 # `env -C dir` / `sudo -D dir` (or --chdir) runs the commit somewhere the hook doesn't resolve.
 before=${masked%%"$match"*}
 chdir_re='(^|[;&|(`{[:space:]/])(env|sudo)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(-[[:alnum:]]*[CD]|--chdir)'
@@ -155,7 +167,7 @@ done
 # are fine.
 # Drop harmless redirections (2>&1, >/dev/null) first, so they don't hide a `cd` from the repo resolution below.
 # A descriptor number only counts at the start of a word (`2>`); in `repo2>/dev/null` the 2 is part of the path.
-harmless_redirects='s/(^|[[:space:]])[0-9]+>/\1>/g; s/>&[0-9]+-?([[:space:];|)]|$)/\1/g; s/&?>>?[[:space:]]*\/dev\/null//g'
+harmless_redirects='s/(^|[[:space:]])[0-9]+>/\1>/g; s/>&([0-9]+-?|-)([[:space:];&|()<>]|$)/\2/g; s/&?>>?[[:space:]]*\/dev\/null//g'
 [[ $before == *'>'* ]] && before=$(sed -E "$harmless_redirects" <<<"$before")
 # The commit's own redirections run before git does, so `git commit -am x > tracked` would commit the truncation.
 commit_cmd=${match: -1}${masked#*"$match"}  # keep the delimiter commit_tail consumed (`;` or `>`)
@@ -179,7 +191,7 @@ for step in "${steps[@]}"; do
     rest=${rest#*"${BASH_REMATCH[0]}"}
   done
   expanded+=$rest; expanded=${expanded//'\\'/}; expanded=${expanded//'\$'/}; expanded=${expanded//'\`'/}
-  [[ $step =~ $safe_step && ! $step =~ $output_re && $expanded != *'$('* &&
+  [[ $step =~ $safe_step && ! $(unquote "$step") =~ $output_re && $expanded != *'$('* &&
     $expanded != *'`'* && $step != *'<('* ]] ||
     block "Run \`git commit\` in its own Bash call (leading \`cd\`, plain \`git add\` or read-only commands are fine), so simplify-gate sees what it commits: $step"
 done
@@ -222,7 +234,7 @@ bare_pushd_re='(^|[;&|({])[[:space:]]*pushd[[:space:]]*([;&|)]|$)'
 [[ $before =~ $bare_pushd_re ]] &&
   block "simplify-gate can't resolve a bare \`pushd\`; use \`cd dir\`, then commit."
 # A `cd` inside a subshell doesn't outlive it, so `(cd a); git commit` would resolve the wrong repo.
-subshell_cd_re='\(([^)]*[;&|[:space:]])?(cd|pushd)[[:space:]][^)]*\)'
+subshell_cd_re='\(([^)]*[;&|])?[[:space:]]*(cd|pushd)([[:space:]][^)]*)?\)'
 [[ $before =~ $subshell_cd_re ]] && block "simplify-gate can't follow a \`cd\` inside a subshell; use a plain \`cd dir && git commit\`."
 prev_dir=""
 cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+(-[LPe@]+|--))*[[:space:]]+(-|[^-[:space:];&|)][^[:space:];&|)]*))?([[:space:];&|)]|\$)" 6
