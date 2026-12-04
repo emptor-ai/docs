@@ -13,11 +13,10 @@ case $input in
   *'"PreToolUse"'*) [[ $input == *commit* ]] || exit 0 ;;
   *'"UserPromptSubmit"'*) [[ $input == */simplify* ]] || exit 0 ;;
 esac
-git_opts='(([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*)'
-commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 if ! command -v jq >/dev/null 2>&1; then
-  raw_commit_re="git${git_opts}${commit_tail}"
-  [[ $input == *'"PreToolUse"'* && $input =~ $raw_commit_re ]] &&
+  # Without a parser, block whenever the words `git` and `commit` both appear (not `commit-rules.md` and the like).
+  b='[^[:alnum:]_/.-]' git_word="(^|$b)git($b|\$)" commit_word="(^|$b)commit($b|\$)"
+  [[ $input == *'"PreToolUse"'* && $input =~ $git_word && $input =~ $commit_word ]] &&
     block "simplify-gate needs jq to check this commit; install it (e.g. \`brew install jq\`) and retry."
   exit 0
 fi
@@ -28,23 +27,32 @@ cd "$cwd" 2>/dev/null
 
 # Sets git_dir and top for the repo containing the current directory; fails outside a repo.
 repo_info() { { read -r git_dir && read -r top; } < <(git rev-parse --absolute-git-dir --show-toplevel 2>/dev/null); }
-# Identifies what a commit could record: the working tree (tracked and untracked, so `commit -a` and new files
-# count), plus the real index when it holds staged content the working tree no longer has. Ordinary staging leaves
-# it unchanged. Prefixed with HEAD, so an approval is used up by the commit it allows (or by a reset/squash).
-# Prints "head tree", and sets tree, head and head_tree.
+# Sets key to what a commit could record, as "head worktree staged":
+# - worktree: the working tree, tracked and untracked (so `commit -a` and new files count);
+# - staged: for paths whose index entry differs from both HEAD and the working tree (staged, then changed again, or
+#   `git rm --cached` of a file still on disk), a hash of those entries; else "-". Ordinary staging leaves the key
+#   unchanged, and staging simplify's own fixes over an older staged version clears it;
+# - head: so an approval is used up by the commit it allows (or by a reset/squash).
+# Also sets head, head_tree, worktree and staged.
 content_key() {
-  local idx="$git_dir/simplify-index.$$" status
+  local idx="$git_dir/simplify-index.$$" status index_tree diverged
   cp "$git_dir/index" "$idx" 2>/dev/null
-  tree=$(export GIT_INDEX_FILE=$idx; git add -A :/ >/dev/null 2>&1 && git write-tree)
+  worktree=$(export GIT_INDEX_FILE=$idx; git add -A :/ >/dev/null 2>&1 && git write-tree)
   status=$?
   rm -f "$idx"
   [ $status = 0 ] || return 1
-  # A status line with codes in both columns: staged, then changed again in the working tree.
-  [[ $'\n'$(git --no-optional-locks status --porcelain --untracked-files=no) =~ $'\n'[^\ ][^\ ] ]] &&
-    { tree="$tree+$(git write-tree)" || return 1; }
-  read -r head head_tree < <(git log -1 --format='%H %T' 2>/dev/null)
-  [ -n "$head" ] || { head=none; head_tree=$(git hash-object -t tree /dev/null); }
-  echo "$head $tree"
+  index_tree=$(git write-tree) || return 1
+  if head=$(git rev-parse -q --verify HEAD); then head_tree=$(git rev-parse "HEAD^{tree}")
+  else head=none head_tree=$(git hash-object -t tree /dev/null); fi
+  staged=-
+  if [ "$index_tree" != "$head_tree" ] && [ "$index_tree" != "$worktree" ]; then
+    diverged=$(LC_ALL=C comm -12 <(git diff-tree -r --name-only --no-renames "$head_tree" "$index_tree") \
+      <(git diff-tree -r --name-only --no-renames "$index_tree" "$worktree"))
+    [ -n "$diverged" ] && staged=$({ echo "$diverged"
+      git ls-tree -r "$index_tree" | awk -F'\t' 'NR == FNR { d[$0]; next } $2 in d' <(echo "$diverged") -
+    } | git hash-object --stdin)
+  fi
+  key="$head $worktree $staged"
 }
 approved_file() { echo "$git_dir/claude-simplify-approved"; }
 record_pending() { repo_info && echo "$top" > "$pending"; exit 0; }
@@ -55,7 +63,7 @@ case $event in
   Stop)
     [ -f "$pending" ] || exit 0
     read -r ran_in < "$pending"
-    cd "$ran_in" 2>/dev/null && repo_info && content_key > "$(approved_file)"
+    cd "$ran_in" 2>/dev/null && repo_info && content_key && echo "$key" > "$(approved_file)"
     rm -f "$pending"
     exit 0 ;;
   PreToolUse) ;;
@@ -64,93 +72,121 @@ esac
 
 # Reduce the command to its shell structure: join continuation lines, drop here-document bodies, swap quoted
 # strings for placeholders (restored for `cd "/repo"` and `git -C "/repo"`), and drop comments.
+quote_re="(\"[^\"]*\"|'[^']*')"
 continuation=$'\\\n'
 masked=${cmd//"$continuation"/ }
 if [[ $masked == *'<<'* ]]; then
   lines=$masked masked="" heredoc_end=""
-  heredoc_re='(^|[^<])<<-?[[:space:]]*["'\'']?([A-Za-z_][A-Za-z0-9_]*)'
+  heredoc_re='(^|[^<])<<-?[[:space:]]*([^[:space:];&|<>()]+)'
   while IFS= read -r line; do
     if [ -n "$heredoc_end" ]; then
-      [[ $line =~ ^[[:space:]]*${heredoc_end}[[:space:]]*$ ]] && heredoc_end=""
+      [[ $line =~ ^[[:space:]]*"$heredoc_end"[[:space:]]*$ ]] && heredoc_end=""
       continue
     fi
-    [[ $line =~ $heredoc_re ]] && heredoc_end=${BASH_REMATCH[2]}
     masked+="$line;"
+    [[ $line == *'<<'* ]] || continue
+    # Look for `<<` outside quoted strings and comments; a quoted delimiter (<<'EOF') keeps its text.
+    probe=$line
+    while [[ $probe =~ $quote_re ]]; do q=${BASH_REMATCH[1]}; probe=${probe/"$q"/${q//[\"\'<]/}}; done
+    probe=" $probe"; probe=${probe%%[[:space:]]#*}
+    [[ $probe =~ $heredoc_re ]] && heredoc_end=${BASH_REMATCH[2]}
   done <<<"$lines"
 fi
 masked=${masked//$'\n'/;}
 quoted=()
-quote_re="(\"[^\"]*\"|'[^']*')"
 while [[ $masked =~ $quote_re ]]; do
   quoted+=("${BASH_REMATCH[1]}")
   masked=${masked/"${BASH_REMATCH[1]}"/__q$((${#quoted[@]} - 1))__}
 done
 [[ $masked == *'#'* ]] && masked=$(sed -E 's/(^|[[:space:];])#[^;]*/\1/g' <<<"$masked")
 
-# `git` (optionally path-qualified) in command position: after a separator, a control keyword, env assignments or
-# a wrapper, with optional global options.
-prefix='(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|exec|time|sudo|nice|if|elif|then|else|while|until|do|!)[[:space:]]+)*'
+# A command in command position: after a separator, a control keyword, env assignments or a wrapper (with options),
+# here `git` (optionally path-qualified) with optional global options.
+opts_re='(([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*)'
+wrapper="(env|command|exec|time|sudo|nice)${opts_re}"
+cmd_pos="(^|[;&|(\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
-commit_re="(^|[;&|(\`{])[[:space:]]*${prefix}${git_bin}${git_opts}${commit_tail}"
+commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
+commit_re="${cmd_pos}${git_bin}${opts_re}${commit_tail}"
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
-shell_re='(^|[;&|({[:space:]])(bash|sh|zsh|dash|eval)([[:space:]]|$)'
-if [[ $masked =~ $shell_re ]]; then
-  for q in "${quoted[@]}"; do
-    [[ $q == *commit* && ${q:1:${#q}-2} =~ $commit_re ]] && block "Run \`git commit\` directly, not through a nested shell, so simplify-gate can check it."
-  done
-fi
+nested_re="${cmd_pos}((bash|sh|zsh|dash)([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[[:alpha:]]*c[[:alpha:]]*|eval)[[:space:]]+__q([0-9]+)__"
+rest=$masked
+while [[ $rest =~ $nested_re ]]; do
+  rest=${rest#*"${BASH_REMATCH[0]}"}
+  q=${quoted[${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}]}
+  [[ ${q:1:${#q}-2} =~ $commit_re ]] && block "Run \`git commit\` directly, not through a nested shell, so simplify-gate can check it."
+done
 [[ $masked =~ $commit_re ]] || exit 0
 match=${BASH_REMATCH[0]}
-opts=${BASH_REMATCH[5]}
+opts=""
+git_opts_re="git${opts_re}${commit_tail}"
+[[ $match =~ $git_opts_re ]] && opts=${BASH_REMATCH[1]}
 [[ ${masked#*"$match"} =~ $commit_re ]] && block "Run one \`git commit\` per Bash call, so simplify-gate can check each."
-git_dir_re='(^|[[:space:];&|])(GIT_DIR|GIT_WORK_TREE)='
-[[ $masked =~ $git_dir_re || $opts =~ --(git-dir|work-tree) ]] &&
-  block "simplify-gate can't check commits that set GIT_DIR, GIT_WORK_TREE, --git-dir or --work-tree; commit from inside the repo."
+# Git settings that point the commit somewhere else (GIT_DIR, GIT_INDEX_FILE, --work-tree, core.worktree, ...).
+redirect="simplify-gate can't check commits that redirect git (GIT_* variables other than author/committer/editor"
+redirect+=" settings, --git-dir, --work-tree, core.worktree); commit from inside the repo."
+[[ $opts =~ --(git-dir|work-tree)|core\.worktree ]] && block "$redirect"
+env_re='(^|[[:space:];&|(])(GIT_[A-Z_]+)='
+safe_env='^GIT_((AUTHOR|COMMITTER)_[A-Z]+|EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|SSH_COMMAND|TRACE[A-Z_]*)$'
+rest=$masked
+while [[ $rest =~ $env_re ]]; do
+  rest=${rest#*"${BASH_REMATCH[0]}"}
+  [[ ${BASH_REMATCH[2]} =~ $safe_env ]] || block "$redirect"
+done
 
 # The hook sees the repo before the command runs, so a step ahead of the commit that could change files
-# (`printf x >> f && git commit -am x`) must run in its own Bash call. `cd`, staging and read-only commands are fine.
+# (`printf x >> f && git commit -am x`) must run in its own Bash call. `cd`, plain `git add` and read-only commands
+# are fine.
 before=${masked%%"$match"*}
 steps=$before
 [[ $steps == *'>'* ]] && steps=$(sed -E 's/[0-9]*>&[0-9-]+//g; s/&?[0-9]*>>?[[:space:]]*\/dev\/null//g' <<<"$steps")
 for sep in '&&' '||' '|' '&'; do steps=${steps//"$sep"/;}; done
-safe_cmd="cd|pushd|pwd|ls|cat|grep|wc|head|tail|echo|printf|true|test|\\[|${git_bin}${git_opts}[[:space:]]+(add|status|diff|log|show|rev-parse|ls-files|branch|fetch|remote)"
-safe_step="^[[:space:]({]*((${safe_cmd})([[:space:]][^>]*)?)?[[:space:])}]*\$"
+read_only="(cd|pushd|pwd|ls|cat|grep|wc|head|tail|echo|printf|true|test|\\[|${git_bin}${opts_re}[[:space:]]+(status|diff|log|show|rev-parse|ls-files|branch|remote))([[:space:]][^>]*)?"
+git_add="${git_bin}${opts_re}[[:space:]]+add([[:space:]]+(-[Auv]+|--all|--update|--verbose|--|[^-[:space:]>][^[:space:]>]*))*"
+safe_step="^[[:space:]({]*(${read_only}|${git_add})?[[:space:])}]*\$"
 IFS=';' read -ra steps <<<"$steps"
 for step in "${steps[@]}"; do
   [[ $step =~ $safe_step ]] ||
-    block "Run \`git commit\` in its own Bash call (leading \`cd\`, \`git add\` or read-only commands are fine), so simplify-gate sees what it commits: $step"
+    block "Run \`git commit\` in its own Bash call (leading \`cd\`, plain \`git add\` or read-only commands are fine), so simplify-gate sees what it commits: $step"
 done
 
 # Resolve the repo being committed to: the hook's cwd, then each `cd dir` before the commit, then `git -C dir`.
 cd_arg() {
-  local dir=$1 q
+  local dir=$1 q rest name
   if [[ $dir =~ ^__q([0-9]+)__$ ]]; then
     q=${quoted[${BASH_REMATCH[1]}]}
     dir=${q:1:${#q}-2}
   fi
   dir=${dir/#\~/$HOME}
-  # Expand plain variables like $HOME (not single-quoted, no command substitution); an unset one can't be resolved.
-  if [[ $q != \'* && $dir == *'$'* && $dir != *['`(;|&<>']* ]]; then
-    dir=$(set -u; eval "printf '%s' \"$dir\"" 2>/dev/null) || dir='<unset variable>'
+  # Expand plain `$NAME`/`${NAME}` variables like $HOME (not single-quoted); an unset one can't be resolved.
+  if [[ $q != \'* ]]; then
+    rest=$dir dir=""
+    while [[ $rest =~ \$\{?([A-Za-z_][A-Za-z0-9_]*)\}? ]]; do
+      name=${BASH_REMATCH[1]}
+      [ -n "${!name+set}" ] || block "simplify-gate could not resolve \$$name in $1; run \`git commit\` from inside the repo."
+      dir+=${rest%%"${BASH_REMATCH[0]}"*}${!name}
+      rest=${rest#*"${BASH_REMATCH[0]}"}
+    done
+    dir+=$rest
   fi
   cd "$dir" 2>/dev/null || block "simplify-gate could not resolve the repo ($dir); run \`git commit\` from inside the repo."
 }
-cd_re="(^|[;&|({[:space:]])(cd|pushd)[[:space:]]+([^[:space:];&|)]+)"
-while [[ $before =~ $cd_re ]]; do
-  before=${before#*"${BASH_REMATCH[0]}"}
-  cd_arg "${BASH_REMATCH[3]}"
-done
-[[ $opts =~ -C[[:space:]]+([^[:space:]]+) ]] && cd_arg "${BASH_REMATCH[1]}"
+# Calls cd_arg on group $3 of each match of regex $2 in text $1, left to right.
+cd_each() {
+  local text=$1
+  while [[ $text =~ $2 ]]; do text=${text#*"${BASH_REMATCH[0]}"}; cd_arg "${BASH_REMATCH[$3]}"; done
+}
+cd_each "$before" "(^|[;&|({[:space:]])(cd|pushd)([[:space:]]+-[LPe@]+)*[[:space:]]+([^[:space:];&|)]+)" 4
+cd_each "$opts" '-C[[:space:]]+([^[:space:]]+)' 1
 
 repo_info || exit 0
 [ -f "$git_dir/MERGE_HEAD" ] && exit 0
-content_key > /dev/null || block "simplify-gate could not read the working tree of $top; fix that, then commit again."
-key="$head $tree"
-[ "$tree" = "$head_tree" ] && exit 0
+content_key || block "simplify-gate could not read the working tree of $top; fix that, then commit again."
+[ "$worktree" = "$head_tree" ] && [ "$staged" = - ] && exit 0
 approved=$(approved_file)
 read -r approved_key 2>/dev/null < "$approved"
-[ "$key" = "$approved_key" ] && exit 0
+[[ $approved_key == "$key" || ( $staged == - && $approved_key == "$head $worktree "* ) ]] && exit 0
 read -r ran_in 2>/dev/null < "$pending"
 if [ "$ran_in" = "$top" ]; then
   rm -f "$pending"
