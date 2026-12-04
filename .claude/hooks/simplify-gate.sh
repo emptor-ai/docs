@@ -137,10 +137,12 @@ opts_re='(([[:space:]]+(-[^[:space:];&|()]*|__q[0-9]+__)([[:space:]]+[^-[:space:
 wrapper="([^[:space:];&|()]*/)?((env|command|exec|time|sudo|nice|nohup)${opts_re}|timeout${opts_re}[[:space:]]+[0-9.]+[smhd]?)"
 cmd_pos="(^|[;&|()\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\\\.)*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
+# git's global options: only these take a separate value, so `git -C x log --grep commit` isn't a commit.
+git_global_opts='(([[:space:]]+((-[Cc]|--(git-dir|work-tree|namespace|config-env|exec-path))[[:space:]]+[^[:space:];&|()]+|-[^[:space:];&|()]*|__q[0-9]+__))*)'
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
-commit_re="${cmd_pos}${git_bin}${opts_re}${commit_tail}"
+commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
 # Check with quotes masked, plus any `$(git ... commit` / backtick substitution, which runs even inside double quotes.
-subst_commit_re="(\\\$\\(|\`)[[:space:]]*${git_bin}${opts_re}${commit_tail}"
+subst_commit_re="(\\\$\\(|\`)[[:space:]]*${git_bin}${git_global_opts}${commit_tail}"
 raw_bodies=$shell_bodies
 while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_REMATCH[1]}"/__q__}; done
 [[ -n $shell_bodies && ( $shell_bodies =~ $commit_re || $raw_bodies =~ $subst_commit_re ) ]] &&
@@ -158,7 +160,7 @@ done
 [[ $masked =~ $commit_re ]] || exit 0
 match=${BASH_REMATCH[0]}
 opts=""
-git_opts_re="(^|[[:space:];&|(\`{/])git${opts_re}${commit_tail}\$"
+git_opts_re="(^|[[:space:];&|(\`{/])git${git_global_opts}${commit_tail}\$"
 [[ $match =~ $git_opts_re ]] && opts=${BASH_REMATCH[2]}
 wrapper_part=${match%"${BASH_REMATCH[0]}"}
 [[ ${masked#*"$match"} =~ $commit_re ]] && block "Run one \`git commit\` per Bash call, so simplify-gate can check each."
@@ -194,8 +196,8 @@ commit_cmd=${commit_cmd//'&>'/'>'}
   block "Redirect \`git commit\` output only to /dev/null or another descriptor, so simplify-gate sees what it commits."
 steps=$before
 for sep in '&&' '||' '|' '&'; do steps=${steps//"$sep"/;}; done
-read_only="(cd|pushd|pwd|ls|cat|grep|wc|head|tail|echo|true|test|\\[|${git_bin}${opts_re}[[:space:]]+(status|diff|log|show|rev-parse|ls-files|branch|remote))([[:space:]][^>]*)?"
-git_add="${git_bin}${opts_re}[[:space:]]+add([[:space:]]+(-[Auv]+|--all|--update|--verbose|--|[^-[:space:]>][^[:space:]>]*))*"
+read_only="(cd|pushd|pwd|ls|cat|grep|wc|head|tail|echo|true|test|\\[|${git_bin}${git_global_opts}[[:space:]]+(status|diff|log|show|rev-parse|ls-files|branch|remote))([[:space:]][^>]*)?"
+git_add="${git_bin}${git_global_opts}[[:space:]]+add([[:space:]]+(-[Auv]+|--all|--update|--verbose|--|[^-[:space:]>][^[:space:]>]*))*"
 safe_step="^[[:space:]({]*(${read_only}|${git_add})?[[:space:])}]*\$"
 output_re='git.*--output(=|__q|[[:space:]]|$)'
 IFS=';' read -ra steps <<<"$steps"
