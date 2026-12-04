@@ -645,7 +645,7 @@
         "tags": [
           "Asset Types"
         ],
-        "description": "Creates an asset type. buyerCompanyId is derived from the API key and cannot be set by the caller. applianceCategory, refrigerantTypeCode and fullChargeLb accept an explicit null to clear the class-level default.",
+        "description": "Creates an asset type. buyerCompanyId is derived from the API key and cannot be set by the caller. applianceCategory, refrigerantTypeCode and fullChargeLb accept an explicit null to clear the class-level default. Custom field names (key) in requiredFields and optionalFields are trimmed and must be non-blank and unique across both lists, ignoring case; otherwise the request returns 400.",
         "requestBody": {
           "required": true,
           "content": {
