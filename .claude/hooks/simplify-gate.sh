@@ -13,7 +13,8 @@ case $input in
   *'"PreToolUse"'*) [[ $input == *commit* ]] || exit 0 ;;
   *'"UserPromptSubmit"'*)
     # A new prompt ends any turn whose Stop never ran (an API error, say), so drop its unpinned run.
-    if [[ $input != */simplify* ]]; then
+    simplify_prompt_re='"prompt":"[[:space:]]*/simplify([[:space:]"]|\\[nt])'
+    if [[ ! $input =~ $simplify_prompt_re ]]; then
       [[ $input =~ \"session_id\":\"([A-Za-z0-9_-]+)\" ]] && rm -f "${TMPDIR:-/tmp}/claude-simplify-pending-${BASH_REMATCH[1]}"
       exit 0
     fi ;;
@@ -134,7 +135,7 @@ masked=${masked//$'\n'/;}
 # here `git` (optionally path-qualified) with optional global options.
 # Options, with values; a quoted token left masked (it has spaces or `$`) counts as an option.
 opts_re='(([[:space:]]+(-[^[:space:];&|()]*|__q[0-9]+__)([[:space:]]+[^-[:space:];&|()][^[:space:];&|()]*)?)*)'
-wrapper="([^[:space:];&|()]*/)?((env|command|exec|time|sudo|nice|nohup)${opts_re}|timeout${opts_re}[[:space:]]+[0-9.]+[smhd]?)"
+wrapper="([^[:space:];&|()]*/)?((env|command|builtin|exec|time|sudo|nice|nohup)${opts_re}|timeout${opts_re}[[:space:]]+[0-9.]+[smhd]?)"
 cmd_pos="(^|[;&|()\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\\\.)*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
 # git's global options: only these take a separate value, so `git -C x log --grep commit` isn't a commit.
@@ -142,11 +143,17 @@ git_global_opts='(([[:space:]]+((-[Cc]|--(git-dir|work-tree|namespace|config-env
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
 # Check with quotes masked, plus the contents of each $(...) / `...` substitution, which run even inside double quotes.
+# Quoted strings inside a substitution are data, so mask them before looking for a commit.
 subst_commit=""
+subst_has_commit() {
+  local seg=";$1"
+  while [[ $seg =~ $quote_re ]]; do seg=${seg/"${BASH_REMATCH[1]}"/__q__}; done
+  [[ $seg =~ $commit_re ]] && subst_commit=1
+}
 rest=$shell_bodies
-while [[ $rest == *'$('* ]]; do rest=${rest#*'$('}; [[ ";${rest%%')'*}" =~ $commit_re ]] && subst_commit=1; done
+while [[ $rest == *'$('* ]]; do rest=${rest#*'$('}; subst_has_commit "${rest%%')'*}"; done
 rest=$shell_bodies
-while [[ $rest == *'`'*'`'* ]]; do rest=${rest#*'`'}; [[ ";${rest%%'`'*}" =~ $commit_re ]] && subst_commit=1; rest=${rest#*'`'}; done
+while [[ $rest == *'`'*'`'* ]]; do rest=${rest#*'`'}; subst_has_commit "${rest%%'`'*}"; rest=${rest#*'`'}; done
 while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_REMATCH[1]}"/__q__}; done
 [[ -n $shell_bodies && ( $shell_bodies =~ $commit_re || -n $subst_commit ) ]] &&
   block "Run \`git commit\` directly, not through a shell reading a here-document, so simplify-gate can check it."
