@@ -141,11 +141,14 @@ git_bin='([^[:space:];&|()]*/)?git'
 git_global_opts='(([[:space:]]+((-[Cc]|--(git-dir|work-tree|namespace|config-env|exec-path))[[:space:]]+[^[:space:];&|()]+|-[^[:space:];&|()]*|__q[0-9]+__))*)'
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
-# Check with quotes masked, plus any `$(git ... commit` / backtick substitution, which runs even inside double quotes.
-subst_commit_re="(\\\$\\(|\`)[[:space:]]*${git_bin}${git_global_opts}${commit_tail}"
-raw_bodies=$shell_bodies
+# Check with quotes masked, plus the contents of each $(...) / `...` substitution, which run even inside double quotes.
+subst_commit=""
+rest=$shell_bodies
+while [[ $rest == *'$('* ]]; do rest=${rest#*'$('}; [[ ";${rest%%')'*}" =~ $commit_re ]] && subst_commit=1; done
+rest=$shell_bodies
+while [[ $rest == *'`'*'`'* ]]; do rest=${rest#*'`'}; [[ ";${rest%%'`'*}" =~ $commit_re ]] && subst_commit=1; rest=${rest#*'`'}; done
 while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_REMATCH[1]}"/__q__}; done
-[[ -n $shell_bodies && ( $shell_bodies =~ $commit_re || $raw_bodies =~ $subst_commit_re ) ]] &&
+[[ -n $shell_bodies && ( $shell_bodies =~ $commit_re || -n $subst_commit ) ]] &&
   block "Run \`git commit\` directly, not through a shell reading a here-document, so simplify-gate can check it."
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
