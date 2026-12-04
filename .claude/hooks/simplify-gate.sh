@@ -138,7 +138,7 @@ wrapper="([^[:space:];&|()]*/)?((env|command|exec|time|sudo|nice|nohup)${opts_re
 cmd_pos="(^|[;&|()\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\\\.)*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
 # git's global options: only these take a separate value, so `git -C x log --grep commit` isn't a commit.
-git_global_opts='(([[:space:]]+((-[Cc]|--(git-dir|work-tree|namespace|config-env|exec-path))[[:space:]]+[^[:space:];&|()]+|-[^[:space:];&|()]*|__q[0-9]+__))*)'
+git_global_opts='(([[:space:]]+((-[Cc]|--(git-dir|work-tree|namespace|config-env|exec-path|attr-source|shallow-file|super-prefix|list-cmds))[[:space:]]+([^[:space:];&|()\\]|\\.)+|-[^[:space:];&|()]*|__q[0-9]+__))*)'
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
 # Check with quotes masked, plus the contents of each $(...) / `...` substitution, which run even inside double quotes.
@@ -153,12 +153,16 @@ while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_R
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
 nested_re="${cmd_pos}(([^[:space:];&|()]*/)?(bash|sh|zsh|dash)${opts_re}[[:space:]]+-[[:alpha:]]*c[[:alpha:]]*|eval)([[:space:]]+--)?[[:space:]]+[$]?__q([0-9]+)__"
-rest=$masked
-while [[ $rest =~ $nested_re ]]; do
-  rest=${rest#*"${BASH_REMATCH[0]}"}
-  q=${quoted[${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}]}
-  q=${q:1:${#q}-2}
-  [[ ${q//$'\n'/;} =~ $commit_re ]] && block "Run \`git commit\` directly, not through a nested shell, so simplify-gate can check it."
+# A here-string program (`bash <<< "git commit ..."`) is the same thing.
+herestring_re="${cmd_pos}([^[:space:];&|()]*/)?(bash|sh|zsh|dash)${opts_re}[[:space:]]*<<<[[:space:]]*[$]?__q([0-9]+)__"
+for re in "$nested_re" "$herestring_re"; do
+  rest=$masked
+  while [[ $rest =~ $re ]]; do
+    rest=${rest#*"${BASH_REMATCH[0]}"}
+    q=${quoted[${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}]}
+    q=${q:1:${#q}-2}
+    [[ ${q//$'\n'/;} =~ $commit_re ]] && block "Run \`git commit\` directly, not through a nested shell, so simplify-gate can check it."
+  done
 done
 [[ $masked =~ $commit_re ]] || exit 0
 match=${BASH_REMATCH[0]}
