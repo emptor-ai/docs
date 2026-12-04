@@ -50,7 +50,7 @@ content_key() {
     diverged=$(LC_ALL=C comm -12 <(git diff-tree -r -z --name-only --no-renames "$head_tree" "$index_tree" | tr '\0' '\n') \
       <(git diff-tree -r -z --name-only --no-renames "$index_tree" "$worktree" | tr '\0' '\n'))
     [ -n "$diverged" ] && staged=$({ echo "$diverged"
-      git ls-tree -r -z "$index_tree" | tr '\0' '\n' | awk -F'\t' 'NR == FNR { d[$0]; next } $2 in d' <(echo "$diverged") -
+      git ls-tree -r -z --full-tree "$index_tree" | tr '\0' '\n' | awk -F'\t' 'NR == FNR { d[$0]; next } $2 in d' <(echo "$diverged") -
     } | git hash-object --stdin)
   fi
   key="$head $worktree $staged"
@@ -112,12 +112,13 @@ commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${opts_re}${commit_tail}"
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
-nested_re="${cmd_pos}(([^[:space:];&|()]*/)?(bash|sh|zsh|dash)${opts_re}[[:space:]]+-[[:alpha:]]*c[[:alpha:]]*([[:space:]]+--)?|eval)[[:space:]]+__q([0-9]+)__"
+nested_re="${cmd_pos}(([^[:space:];&|()]*/)?(bash|sh|zsh|dash)${opts_re}[[:space:]]+-[[:alpha:]]*c[[:alpha:]]*|eval)([[:space:]]+--)?[[:space:]]+[$]?__q([0-9]+)__"
 rest=$masked
 while [[ $rest =~ $nested_re ]]; do
   rest=${rest#*"${BASH_REMATCH[0]}"}
   q=${quoted[${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}]}
-  [[ ${q:1:${#q}-2} =~ $commit_re ]] && block "Run \`git commit\` directly, not through a nested shell, so simplify-gate can check it."
+  q=${q:1:${#q}-2}
+  [[ ${q//$'\n'/;} =~ $commit_re ]] && block "Run \`git commit\` directly, not through a nested shell, so simplify-gate can check it."
 done
 [[ $masked =~ $commit_re ]] || exit 0
 match=${BASH_REMATCH[0]}
@@ -129,8 +130,11 @@ git_opts_re="git${opts_re}${commit_tail}"
 redirect="simplify-gate can't check commits that redirect git (GIT_* variables other than author/committer/editor"
 redirect+=" settings, --git-dir, --work-tree, core.worktree); commit from inside the repo."
 [[ $opts =~ --(git-dir|work-tree)|core\.worktree ]] && block "$redirect"
+# `env -C dir` / `env --chdir=dir` runs the commit somewhere the hook doesn't resolve.
+env_cd_re='(^|[;&|(`{[:space:]])env([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(-[[:alnum:]]*C|--chdir)'
+[[ $masked =~ $env_cd_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\`, so simplify-gate can resolve the repo."
 env_re='(^|[[:space:];&|(])(GIT_[A-Z_]+)='
-safe_env='^GIT_((AUTHOR|COMMITTER)_[A-Z]+|EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|SSH_COMMAND|TRACE[A-Z_]*)$'
+safe_env='^GIT_((AUTHOR|COMMITTER)_[A-Z]+|EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|SSH_COMMAND)$'
 rest=$masked
 while [[ $rest =~ $env_re ]]; do
   rest=${rest#*"${BASH_REMATCH[0]}"}
@@ -149,7 +153,13 @@ git_add="${git_bin}${opts_re}[[:space:]]+add([[:space:]]+(-[Auv]+|--all|--update
 safe_step="^[[:space:]({]*(${read_only}|${git_add})?[[:space:])}]*\$"
 IFS=';' read -ra steps <<<"$steps"
 for step in "${steps[@]}"; do
-  [[ $step =~ $safe_step && $step != *--output* ]] ||
+  # Double-quoted arguments still run command substitutions, so look inside them too.
+  expanded=$step
+  while [[ $expanded =~ __q([0-9]+)__ ]]; do
+    q=${quoted[${BASH_REMATCH[1]}]}; [[ $q == \'* ]] && q=""
+    expanded=${expanded/"${BASH_REMATCH[0]}"/$q}
+  done
+  [[ $step =~ $safe_step && $step != *git*--output* && $expanded != *'$('* && $expanded != *'`'* ]] ||
     block "Run \`git commit\` in its own Bash call (leading \`cd\`, plain \`git add\` or read-only commands are fine), so simplify-gate sees what it commits: $step"
 done
 
@@ -177,9 +187,10 @@ cd_arg() {
 # Calls cd_arg on group $3 of each match of regex $2 in text $1, left to right.
 cd_each() {
   local text=$1
-  while [[ $text =~ $2 ]]; do text=${text#*"${BASH_REMATCH[0]}"}; cd_arg "${BASH_REMATCH[$3]}"; done
+  while [[ $text =~ $2 ]]; do text=${text#*"${BASH_REMATCH[0]}"}; cd_arg "${BASH_REMATCH[$3]:-~}"; done
 }
-cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)([[:space:]]+-[LPe@]+)*[[:space:]]+([^[:space:];&|)]+)" 4
+# A bare `cd` goes to $HOME.
+cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+-[LPe@]+)*[[:space:]]+([^-[:space:];&|)][^[:space:];&|)]*))?([[:space:];&|)]|\$)" 5
 cd_each "$opts" '-C[[:space:]]+([^[:space:]]+)' 1
 
 repo_info || exit 0
