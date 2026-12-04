@@ -90,7 +90,7 @@ if [[ $masked == *'<<'* ]]; then
     probe=$line
     while [[ $probe =~ $quote_re ]]; do q=${BASH_REMATCH[1]}; probe=${probe/"$q"/${q//[\"\'<]/}}; done
     probe=" $probe"; probe=${probe%%[[:space:]]#*}
-    [[ $probe =~ $heredoc_re ]] && heredoc_end=${BASH_REMATCH[2]}
+    [[ $probe =~ $heredoc_re ]] && heredoc_end=${BASH_REMATCH[2]//\\/}
   done <<<"$lines"
 fi
 quoted=()
@@ -130,9 +130,10 @@ git_opts_re="git${opts_re}${commit_tail}"
 redirect="simplify-gate can't check commits that redirect git (GIT_* variables other than author/committer/editor"
 redirect+=" settings, --git-dir, --work-tree, core.worktree); commit from inside the repo."
 [[ $opts =~ --(git-dir|work-tree)|core\.worktree ]] && block "$redirect"
-# `env -C dir` / `env --chdir=dir` runs the commit somewhere the hook doesn't resolve.
-env_cd_re='(^|[;&|(`{[:space:]])env([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(-[[:alnum:]]*C|--chdir)'
-[[ $masked =~ $env_cd_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\`, so simplify-gate can resolve the repo."
+# `env -C dir` / `sudo -D dir` (or --chdir) runs the commit somewhere the hook doesn't resolve.
+before=${masked%%"$match"*}
+chdir_re='(^|[;&|(`{[:space:]])(env|sudo)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(-[[:alnum:]]*[CD]|--chdir)'
+[[ $before$match =~ $chdir_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\` or \`sudo -D\`, so simplify-gate can resolve the repo."
 env_re='(^|[[:space:];&|(])(GIT_[A-Z_]+)='
 safe_env='^GIT_((AUTHOR|COMMITTER)_[A-Z]+|EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|SSH_COMMAND)$'
 rest=$masked
@@ -144,22 +145,26 @@ done
 # The hook sees the repo before the command runs, so a step ahead of the commit that could change files
 # (`printf x >> f && git commit -am x`) must run in its own Bash call. `cd`, plain `git add` and read-only commands
 # are fine.
-before=${masked%%"$match"*}
+# Drop harmless redirections (2>&1, >/dev/null) first, so they don't hide a `cd` from the repo resolution below.
+[[ $before == *'>'* ]] && before=$(sed -E 's/[0-9]*>&[0-9-]+//g; s/&?[0-9]*>>?[[:space:]]*\/dev\/null//g' <<<"$before")
 steps=$before
-[[ $steps == *'>'* ]] && steps=$(sed -E 's/[0-9]*>&[0-9-]+//g; s/&?[0-9]*>>?[[:space:]]*\/dev\/null//g' <<<"$steps")
 for sep in '&&' '||' '|' '&'; do steps=${steps//"$sep"/;}; done
 read_only="(cd|pushd|pwd|ls|cat|grep|wc|head|tail|echo|printf|true|test|\\[|${git_bin}${opts_re}[[:space:]]+(status|diff|log|show|rev-parse|ls-files|branch|remote))([[:space:]][^>]*)?"
 git_add="${git_bin}${opts_re}[[:space:]]+add([[:space:]]+(-[Auv]+|--all|--update|--verbose|--|[^-[:space:]>][^[:space:]>]*))*"
 safe_step="^[[:space:]({]*(${read_only}|${git_add})?[[:space:])}]*\$"
+output_re='git.*--output(=|[[:space:]]|$)'
 IFS=';' read -ra steps <<<"$steps"
 for step in "${steps[@]}"; do
-  # Double-quoted arguments still run command substitutions, so look inside them too.
-  expanded=$step
-  while [[ $expanded =~ __q([0-9]+)__ ]]; do
+  # Double-quoted arguments still run substitutions, so look inside them too (single pass, never rescanning).
+  rest=$step expanded=""
+  while [[ $rest =~ __q([0-9]+)__ ]]; do
     q=${quoted[${BASH_REMATCH[1]}]}; [[ $q == \'* ]] && q=""
-    expanded=${expanded/"${BASH_REMATCH[0]}"/$q}
+    expanded+=${rest%%"${BASH_REMATCH[0]}"*}$q
+    rest=${rest#*"${BASH_REMATCH[0]}"}
   done
-  [[ $step =~ $safe_step && $step != *git*--output* && $expanded != *'$('* && $expanded != *'`'* ]] ||
+  expanded+=$rest; expanded=${expanded//'\$'/}; expanded=${expanded//'\`'/}
+  [[ $step =~ $safe_step && ! $step =~ $output_re && $expanded != *'$('* &&
+    $expanded != *'`'* && $expanded != *'<('* ]] ||
     block "Run \`git commit\` in its own Bash call (leading \`cd\`, plain \`git add\` or read-only commands are fine), so simplify-gate sees what it commits: $step"
 done
 
@@ -170,7 +175,12 @@ cd_arg() {
     q=${quoted[${BASH_REMATCH[1]}]}
     dir=${q:1:${#q}-2}
   fi
-  dir=${dir/#\~/$HOME}
+  dir=${dir/#\~/"$HOME"}
+  # `cd -` returns to the directory before the last `cd` in this command; earlier ones can't be known here.
+  if [ "$dir" = - ]; then
+    [ -n "$prev_dir" ] || block "simplify-gate can't resolve \`cd -\`; use the directory path, then commit."
+    dir=$prev_dir
+  fi
   # Expand plain `$NAME`/`${NAME}` variables like $HOME (not single-quoted); an unset one can't be resolved.
   if [[ $q != \'* ]]; then
     rest=$dir dir=""
@@ -182,15 +192,21 @@ cd_arg() {
     done
     dir+=$rest
   fi
+  prev=$PWD
   cd "$dir" 2>/dev/null || block "simplify-gate could not resolve the repo ($dir); run \`git commit\` from inside the repo."
+  prev_dir=$prev
 }
 # Calls cd_arg on group $3 of each match of regex $2 in text $1, left to right.
 cd_each() {
   local text=$1
   while [[ $text =~ $2 ]]; do text=${text#*"${BASH_REMATCH[0]}"}; cd_arg "${BASH_REMATCH[$3]:-~}"; done
 }
-# A bare `cd` goes to $HOME.
-cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+-[LPe@]+)*[[:space:]]+([^-[:space:];&|)][^[:space:];&|)]*))?([[:space:];&|)]|\$)" 5
+# A bare `cd` goes to $HOME; a bare `pushd` swaps with the directory stack, which the hook can't see.
+bare_pushd_re='(^|[;&|({])[[:space:]]*pushd[[:space:]]*([;&|)]|$)'
+[[ $before =~ $bare_pushd_re ]] &&
+  block "simplify-gate can't resolve a bare \`pushd\`; use \`cd dir\`, then commit."
+prev_dir=""
+cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+(-[LPe@]+|--))*[[:space:]]+(-|[^-[:space:];&|)][^[:space:];&|)]*))?([[:space:];&|)]|\$)" 6
 cd_each "$opts" '-C[[:space:]]+([^[:space:]]+)' 1
 
 repo_info || exit 0
