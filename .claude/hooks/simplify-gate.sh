@@ -84,14 +84,17 @@ quote_re="(\"[^\"]*\"|'[^']*')"
 continuation=$'\\\n'
 masked=${cmd//"$continuation"/ }
 if [[ $masked == *'<<'* ]]; then
-  lines=$masked masked="" heredoc_end="" to_shell="" shell_bodies=""
-  dash_c_re='[[:space:]]-[[:alpha:]]*c'
-  shell_heredoc_re='(^|[;&|({])[[:space:]]*(([^[:space:];&|()]*/)?(env|command|builtin|exec|nohup|sudo|nice|time|timeout)([[:space:]]+(-[^[:space:]<;&|]*|[0-9][^[:space:]<;&|]*))*[[:space:]]+)?([^[:space:];&|()]*/)?(bash|sh|zsh|dash)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]*<<'
+  lines=$masked masked="" heredoc_end="" to_shell="" shell_bodies="" expanding="" expanded_bodies=""
+  # Fail closed: a shell named anywhere on the opening line may be running the here-document.
+  shell_word_re='(^|[[:space:];&|({/])(bash|sh|zsh|dash)([[:space:];&|)<]|$)'
+  quoted_delim_re="<<-?[[:space:]]*[\\\\\"']"
   heredoc_re='(^|[^<])<<-?[[:space:]]*([^[:space:];&|<>()]+)'
   while IFS= read -r line; do
     if [ -n "$heredoc_end" ]; then
       # A here-document fed to a shell is a program, not text; it's checked for commits below.
       [ -n "$to_shell" ] && shell_bodies+="$line;"
+      # An unquoted delimiter means the shell runs $(...) and `...` in the body, whoever reads it.
+      [ -n "$expanding" ] && expanded_bodies+="$line;"
       [[ $line =~ ^[[:space:]]*"$heredoc_end"[[:space:]]*$ ]] && heredoc_end=""
       continue
     fi
@@ -101,11 +104,13 @@ if [[ $masked == *'<<'* ]]; then
     probe=$line
     while [[ $probe =~ $quote_re ]]; do q=${BASH_REMATCH[1]}; probe=${probe/"$q"/${q//[\"\'<]/}}; done
     probe=" $probe"; probe=${probe%%[[:space:]]#*}
-    [[ $probe =~ $heredoc_re ]] && heredoc_end=${BASH_REMATCH[2]//\\/} to_shell=""
-    shell_probe=$line
-    while [[ $shell_probe =~ $quote_re ]]; do shell_probe=${shell_probe/"${BASH_REMATCH[1]}"/__q__}; done
-    # The shell reads the here-document as its program unless it's given one with -c.
-    [[ -n $heredoc_end && $shell_probe =~ $shell_heredoc_re && ! ${BASH_REMATCH[0]} =~ $dash_c_re ]] && to_shell=1
+    [[ $probe =~ $heredoc_re ]] && heredoc_end=${BASH_REMATCH[2]//\\/} to_shell="" expanding=""
+    if [ -n "$heredoc_end" ]; then
+      shell_probe=$line
+      while [[ $shell_probe =~ $quote_re ]]; do shell_probe=${shell_probe/"${BASH_REMATCH[1]}"/__q__}; done
+      [[ $shell_probe =~ $shell_word_re ]] && to_shell=1
+      [[ $line =~ $quoted_delim_re ]] || expanding=1
+    fi
   done <<<"$lines"
 fi
 quoted=()
@@ -137,32 +142,24 @@ masked=${masked//$'\n'/;}
 # here `git` (optionally path-qualified) with optional global options.
 # Options, with values; a quoted token left masked (it has spaces or `$`) counts as an option.
 opts_re='(([[:space:]]+(-[^[:space:];&|()]*|__q[0-9]+__)([[:space:]]+[^-[:space:];&|()][^[:space:];&|()]*)?)*)'
-wrapper="([^[:space:];&|()]*/)?((env|command|builtin|exec|time|sudo|nice|nohup)${opts_re}|timeout${opts_re}[[:space:]]+[0-9.][^[:space:];&|()]*)"
+wrapper="([^[:space:];&|()]*/)?((env|command|builtin|exec|eval|time|sudo|nice|nohup)${opts_re}|timeout${opts_re}[[:space:]]+[0-9.][^[:space:];&|()]*)"
 cmd_pos="(^|[;&|()\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\\\.)*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
 # git's global options: only these take a separate value, so `git -C x log --grep commit` isn't a commit.
 git_global_opts='(([[:space:]]+((-[Cc]|--(git-dir|work-tree|namespace|config-env|exec-path|attr-source|shallow-file|super-prefix|list-cmds))[[:space:]]+([^[:space:];&|()\\]|\\.)+|-[^[:space:];&|()]*|__q[0-9]+__))*)'
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
-# Check with quotes masked, plus the contents of each $(...) / `...` substitution, which run even inside double quotes.
-# Quoted strings inside a substitution are data, so mask them before looking for a commit.
+# Substitutions ($(...) / `...`) run even inside double quotes, in shell programs and in unquoted here-documents
+# alike. Fail closed: any one whose text has `git` and then `commit` counts.
 subst_commit=""
-line_quote_re="(\"[^\";]*\"|'[^';]*')"
-subst_has_commit() {
-  local seg=";$1"
-  # Quotes within a line first (so a quoted # isn't a comment), then comments (so an apostrophe in one can't
-  # pair with a quote on a later line), then anything left.
-  while [[ $seg =~ $line_quote_re ]]; do seg=${seg/"${BASH_REMATCH[1]}"/__q__}; done
-  [[ $seg == *'#'* ]] && seg=$(sed -E 's/(^|[;[:space:]])#[^;]*/\1/g' <<<"$seg")
-  while [[ $seg =~ $quote_re ]]; do seg=${seg/"${BASH_REMATCH[1]}"/__q__}; done
-  [[ $seg =~ $commit_re ]] && subst_commit=1
-}
-rest=$shell_bodies
-while [[ $rest == *'$('* ]]; do rest=${rest#*'$('}; subst_has_commit "${rest%%')'*}"; done
-rest=$shell_bodies
-while [[ $rest == *'`'*'`'* ]]; do rest=${rest#*'`'}; subst_has_commit "${rest%%'`'*}"; rest=${rest#*'`'}; done
+subst_word_re='(^|[^[:alnum:]_.-])git([^[:alnum:]_.-][^;&|]*)?[^[:alnum:]_-]commit([^[:alnum:]_-]|$)'
+for rest in "$shell_bodies$expanded_bodies"; do
+  while [[ $rest == *'$('* ]]; do rest=${rest#*'$('}; [[ ${rest%%')'*} =~ $subst_word_re ]] && subst_commit=1; done
+done
+rest=$shell_bodies$expanded_bodies
+while [[ $rest == *'`'*'`'* ]]; do rest=${rest#*'`'}; [[ ${rest%%'`'*} =~ $subst_word_re ]] && subst_commit=1; rest=${rest#*'`'}; done
 while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_REMATCH[1]}"/__q__}; done
-[[ -n $shell_bodies && ( $shell_bodies =~ $commit_re || -n $subst_commit ) ]] &&
+[[ -n $subst_commit || ( -n $shell_bodies && $shell_bodies =~ $commit_re ) ]] &&
   block "Run \`git commit\` directly, not through a shell reading a here-document, so simplify-gate can check it."
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
