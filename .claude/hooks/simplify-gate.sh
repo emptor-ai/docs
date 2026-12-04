@@ -50,8 +50,8 @@ content_key() {
     # Raw (-z) paths, so names git would quote still sort and compare correctly.
     diverged=$(LC_ALL=C comm -12 <(git diff-tree -r -z --name-only --no-renames "$head_tree" "$index_tree" | tr '\0' '\n') \
       <(git diff-tree -r -z --name-only --no-renames "$index_tree" "$worktree" | tr '\0' '\n'))
-    [ -n "$diverged" ] && staged=$({ echo "$diverged"
-      git ls-tree -r -z --full-tree "$index_tree" | tr '\0' '\n' | awk -F'\t' 'NR == FNR { d[$0]; next } $2 in d' <(echo "$diverged") -
+    [ -n "$diverged" ] && staged=$({ printf '%s\n' "$diverged"
+      git ls-tree -r -z --full-tree "$index_tree" | tr '\0' '\n' | awk -F'\t' 'NR == FNR { d[$0]; next } $2 in d' <(printf '%s\n' "$diverged") -
     } | git hash-object --stdin)
   fi
   key="$head $worktree $staged"
@@ -133,8 +133,9 @@ redirect+=" settings, --git-dir, --work-tree, core.worktree); commit from inside
 [[ $opts =~ --(git-dir|work-tree)|core\.worktree ]] && block "$redirect"
 # `env -C dir` / `sudo -D dir` (or --chdir) runs the commit somewhere the hook doesn't resolve.
 before=${masked%%"$match"*}
-chdir_re='(^|[;&|(`{[:space:]])(env|sudo)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(-[[:alnum:]]*[CD]|--chdir)'
-[[ $before$match =~ $chdir_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\` or \`sudo -D\`, so simplify-gate can resolve the repo."
+chdir_re='(^|[;&|(`{[:space:]/])(env|sudo)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(-[[:alnum:]]*[CD]|--chdir)'
+# Only the wrapper part counts: git's own -C comes after `git` and is resolved below.
+[[ $before${match%%git*} =~ $chdir_re ]] && block "Use \`cd dir && git commit\` rather than \`env -C\` or \`sudo -D\`, so simplify-gate can resolve the repo."
 env_re='(^|[[:space:];&|(])(GIT_[A-Z_]+)='
 safe_env='^GIT_((AUTHOR|COMMITTER)_[A-Z]+|EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|SSH_COMMAND)$'
 rest=$masked
@@ -147,16 +148,17 @@ done
 # (`printf x >> f && git commit -am x`) must run in its own Bash call. `cd`, plain `git add` and read-only commands
 # are fine.
 # Drop harmless redirections (2>&1, >/dev/null) first, so they don't hide a `cd` from the repo resolution below.
-harmless_redirects='s/(^|[[:space:]])[0-9]*>&[0-9-]+/\1/g; s/(^|[[:space:]])&?[0-9]*>>?[[:space:]]*\/dev\/null/\1/g'
+# A descriptor number only counts at the start of a word (`2>`); in `repo2>/dev/null` the 2 is part of the path.
+harmless_redirects='s/(^|[[:space:]])[0-9]+>/\1>/g; s/>&[0-9-]+//g; s/&?>>?[[:space:]]*\/dev\/null//g'
 [[ $before == *'>'* ]] && before=$(sed -E "$harmless_redirects" <<<"$before")
 # The commit's own redirections run before git does, so `git commit -am x > tracked` would commit the truncation.
-commit_cmd=${masked#*"$match"}
+commit_cmd=${match: -1}${masked#*"$match"}  # keep the delimiter commit_tail consumed (`;` or `>`)
 [[ $commit_cmd == *'>'* ]] && commit_cmd=$(sed -E "$harmless_redirects" <<<" $commit_cmd")
 [[ ${commit_cmd%%[;&|]*} == *'>'* ]] &&
   block "Redirect \`git commit\` output only to /dev/null or another descriptor, so simplify-gate sees what it commits."
 steps=$before
 for sep in '&&' '||' '|' '&'; do steps=${steps//"$sep"/;}; done
-read_only="(cd|pushd|pwd|ls|cat|grep|wc|head|tail|echo|printf|true|test|\\[|${git_bin}${opts_re}[[:space:]]+(status|diff|log|show|rev-parse|ls-files|branch|remote))([[:space:]][^>]*)?"
+read_only="(cd|pushd|pwd|ls|cat|grep|wc|head|tail|echo|true|test|\\[|${git_bin}${opts_re}[[:space:]]+(status|diff|log|show|rev-parse|ls-files|branch|remote))([[:space:]][^>]*)?"
 git_add="${git_bin}${opts_re}[[:space:]]+add([[:space:]]+(-[Auv]+|--all|--update|--verbose|--|[^-[:space:]>][^[:space:]>]*))*"
 safe_step="^[[:space:]({]*(${read_only}|${git_add})?[[:space:])}]*\$"
 output_re='git.*--output(=|__q|[[:space:]]|$)'
@@ -169,7 +171,7 @@ for step in "${steps[@]}"; do
     expanded+=${rest%%"${BASH_REMATCH[0]}"*}$q
     rest=${rest#*"${BASH_REMATCH[0]}"}
   done
-  expanded+=$rest; expanded=${expanded//'\$'/}; expanded=${expanded//'\`'/}
+  expanded+=$rest; expanded=${expanded//'\\'/}; expanded=${expanded//'\$'/}; expanded=${expanded//'\`'/}
   [[ $step =~ $safe_step && ! $step =~ $output_re && $expanded != *'$('* &&
     $expanded != *'`'* && $step != *'<('* ]] ||
     block "Run \`git commit\` in its own Bash call (leading \`cd\`, plain \`git add\` or read-only commands are fine), so simplify-gate sees what it commits: $step"
