@@ -121,7 +121,7 @@ while [[ $masked =~ $quote_re ]]; do
   masked=${masked/"${BASH_REMATCH[1]}"/__q$((${#quoted[@]} - 1))__}
 done
 # A quoted plain word ("commit", "-C", "/usr/bin/git") is the same word to the shell, so put those back unquoted.
-option_token_re="^[^[:space:];&|<>()\$\`\"'\\\\]+\$"
+option_token_re="^[^[:space:];&|<>()#\$\`\"'\\\\]+\$"
 for i in "${!quoted[@]}"; do
   q=${quoted[i]}; q=${q:1:${#q}-2}
   [[ $q =~ $option_token_re ]] && masked=${masked//"__q${i}__"/"$q"}
@@ -139,10 +139,11 @@ cmd_pos="(^|[;&|()\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\
 git_bin='([^[:space:];&|()]*/)?git'
 commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${opts_re}${commit_tail}"
-# Check with quotes masked, and raw with substitutions opened as commands (x="$(git commit ...)").
-raw_bodies=${shell_bodies//'$('/;}; raw_bodies=${raw_bodies//'`'/;}
+# Check with quotes masked, plus any `$(git ... commit` / backtick substitution, which runs even inside double quotes.
+subst_commit_re="(\\\$\\(|\`)[[:space:]]*${git_bin}${opts_re}${commit_tail}"
+raw_bodies=$shell_bodies
 while [[ $shell_bodies =~ $quote_re ]]; do shell_bodies=${shell_bodies/"${BASH_REMATCH[1]}"/__q__}; done
-[[ -n $shell_bodies && ( $shell_bodies =~ $commit_re || $raw_bodies =~ $commit_re ) ]] &&
+[[ -n $shell_bodies && ( $shell_bodies =~ $commit_re || $raw_bodies =~ $subst_commit_re ) ]] &&
   block "Run \`git commit\` directly, not through a shell reading a here-document, so simplify-gate can check it."
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
