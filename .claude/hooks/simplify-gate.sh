@@ -63,6 +63,17 @@ commit_re="(^|[;&|(\`{])[[:space:]]*${prefix}git${git_opts}[[:space:]]+commit([^
 [[ $masked =~ $commit_re ]] || exit 0
 match=${BASH_REMATCH[0]}
 opts=${BASH_REMATCH[4]}
+before=${masked%%"$match"*}
+
+# The hook sees the working tree before the command runs, so a step ahead of the commit that could change files
+# (`printf x >> f && git commit -am x`) must run in its own Bash call. `cd` and staging or read-only git are fine.
+safe_step="^[[:space:]]*(cd[[:space:]].*|git${git_opts}[[:space:]]+(add|status|diff|log|show)([[:space:]].*)?)?\$"
+steps=$before
+for sep in '&&' '||' '&' '|' '(' ')' '{' '}'; do steps=${steps//"$sep"/;}; done
+IFS=';' read -ra steps <<<"$steps"
+for step in "${steps[@]}"; do
+  [[ $step =~ $safe_step ]] || block "Run \`git commit\` in its own Bash call (a leading \`cd\` or \`git add\` is fine), so simplify-gate sees what it commits: $step"
+done
 
 # Resolve the repo being committed to: the hook's cwd, then each `cd dir` before the commit, then `git -C dir`.
 cd_arg() {
@@ -75,10 +86,9 @@ cd_arg() {
   cd "$dir" 2>/dev/null || block "simplify-gate could not resolve the repo ($dir); run \`git commit\` from inside the repo."
 }
 cd_re="(^|[;&|({[:space:]])cd[[:space:]]+([^[:space:];&|)]+)"
-before=${masked%%"$match"*}
 while [[ $before =~ $cd_re ]]; do
-  cd_arg "${BASH_REMATCH[2]}"
   before=${before#*"${BASH_REMATCH[0]}"}
+  cd_arg "${BASH_REMATCH[2]}"
 done
 [[ $opts =~ -C[[:space:]]+([^[:space:]]+) ]] && cd_arg "${BASH_REMATCH[1]}"
 
