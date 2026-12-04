@@ -85,7 +85,8 @@ continuation=$'\\\n'
 masked=${cmd//"$continuation"/ }
 if [[ $masked == *'<<'* ]]; then
   lines=$masked masked="" heredoc_end="" to_shell="" shell_bodies=""
-  shell_heredoc_re='(^|[;&|({])[[:space:]]*(([^[:space:];&|()]*/)?(env|command|builtin|exec|nohup|sudo|nice|time|timeout)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]+)?([^[:space:];&|()]*/)?(bash|sh|zsh|dash)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]*<<'
+  dash_c_re='[[:space:]]-[[:alpha:]]*c'
+  shell_heredoc_re='(^|[;&|({])[[:space:]]*(([^[:space:];&|()]*/)?(env|command|builtin|exec|nohup|sudo|nice|time|timeout)([[:space:]]+(-[^[:space:]<;&|]*|[0-9][^[:space:]<;&|]*))*[[:space:]]+)?([^[:space:];&|()]*/)?(bash|sh|zsh|dash)([[:space:]]+[^[:space:]<;&|]+)*[[:space:]]*<<'
   heredoc_re='(^|[^<])<<-?[[:space:]]*([^[:space:];&|<>()]+)'
   while IFS= read -r line; do
     if [ -n "$heredoc_end" ]; then
@@ -103,7 +104,8 @@ if [[ $masked == *'<<'* ]]; then
     [[ $probe =~ $heredoc_re ]] && heredoc_end=${BASH_REMATCH[2]//\\/} to_shell=""
     shell_probe=$line
     while [[ $shell_probe =~ $quote_re ]]; do shell_probe=${shell_probe/"${BASH_REMATCH[1]}"/__q__}; done
-    [[ -n $heredoc_end && $shell_probe =~ $shell_heredoc_re ]] && to_shell=1
+    # The shell reads the here-document as its program unless it's given one with -c.
+    [[ -n $heredoc_end && $shell_probe =~ $shell_heredoc_re && ! ${BASH_REMATCH[0]} =~ $dash_c_re ]] && to_shell=1
   done <<<"$lines"
 fi
 quoted=()
@@ -135,7 +137,7 @@ masked=${masked//$'\n'/;}
 # here `git` (optionally path-qualified) with optional global options.
 # Options, with values; a quoted token left masked (it has spaces or `$`) counts as an option.
 opts_re='(([[:space:]]+(-[^[:space:];&|()]*|__q[0-9]+__)([[:space:]]+[^-[:space:];&|()][^[:space:];&|()]*)?)*)'
-wrapper="([^[:space:];&|()]*/)?((env|command|builtin|exec|time|sudo|nice|nohup)${opts_re}|timeout${opts_re}[[:space:]]+[0-9.]+[smhd]?)"
+wrapper="([^[:space:];&|()]*/)?((env|command|builtin|exec|time|sudo|nice|nohup)${opts_re}|timeout${opts_re}[[:space:]]+[0-9.][^[:space:];&|()]*)"
 cmd_pos="(^|[;&|()\`{])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=([^[:space:]\\\\]|\\\\.)*|${wrapper}|if|elif|then|else|while|until|do|!)[[:space:]]+)*"
 git_bin='([^[:space:];&|()]*/)?git'
 # git's global options: only these take a separate value, so `git -C x log --grep commit` isn't a commit.
@@ -145,9 +147,12 @@ commit_re="${cmd_pos}${git_bin}${git_global_opts}${commit_tail}"
 # Check with quotes masked, plus the contents of each $(...) / `...` substitution, which run even inside double quotes.
 # Quoted strings inside a substitution are data, so mask them before looking for a commit.
 subst_commit=""
+line_quote_re="(\"[^\";]*\"|'[^';]*')"
 subst_has_commit() {
   local seg=";$1"
-  # Comments first, so an apostrophe in one can't pair with a later quote.
+  # Quotes within a line first (so a quoted # isn't a comment), then comments (so an apostrophe in one can't
+  # pair with a quote on a later line), then anything left.
+  while [[ $seg =~ $line_quote_re ]]; do seg=${seg/"${BASH_REMATCH[1]}"/__q__}; done
   [[ $seg == *'#'* ]] && seg=$(sed -E 's/(^|[;[:space:]])#[^;]*/\1/g' <<<"$seg")
   while [[ $seg =~ $quote_re ]]; do seg=${seg/"${BASH_REMATCH[1]}"/__q__}; done
   [[ $seg =~ $commit_re ]] && subst_commit=1
@@ -239,7 +244,12 @@ cd_arg() {
     dir=${q:1:${#q}-2}
   fi
   # An unquoted ~ is $HOME (a quoted one is literal), and `\ ` is an escaped space.
-  [ -z "$q" ] && dir=${dir/#\~/"$HOME"} && dir=${dir//\\ / }
+  if [ -z "$q" ]; then
+    dir=${dir/#\~/"$HOME"}
+    rest=$dir dir=""
+    while [[ $rest =~ \\(.) ]]; do dir+=${rest%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}; rest=${rest#*"${BASH_REMATCH[0]}"}; done
+    dir+=$rest
+  fi
   # `cd -` returns to the directory before the last `cd` in this command; earlier ones can't be known here.
   if [ "$dir" = - ]; then
     [ -n "$prev_dir" ] || block "simplify-gate can't resolve \`cd -\`; use the directory path, then commit."
@@ -274,6 +284,10 @@ subshell_cd_re='\(([^)]*[;&|{])?[[:space:]]*(cd|pushd)([[:space:]][^)]*)?\)'
 [[ $before =~ $subshell_cd_re ]] && block "simplify-gate can't follow a \`cd\` inside a subshell; use a plain \`cd dir && git commit\`."
 # After `||` a `cd` only runs if the previous step failed, which the hook can't know.
 or_cd_re='\|\|[[:space:]({]*(cd|pushd)([[:space:]]|$)'
+# A `cd` that is backgrounded (`cd x &`) or piped (`cd x | cat`) runs in a subshell.
+async_cd_re='(^|[;&|({])[[:space:]]*(cd|pushd)([[:space:]][^;&|]*)?(&([^&]|$)|\|([^|]|$))'
+# (the separator just before the commit belongs to the match, so add it back)
+[[ $before${match:0:1} =~ $async_cd_re ]] && block "simplify-gate can't follow a backgrounded or piped \`cd\`; use \`cd dir && git commit\`."
 [[ $before =~ $or_cd_re ]] && block "simplify-gate can't tell which \`cd\` in an \`||\` chain runs; use one \`cd dir && git commit\`."
 prev_dir=""
 cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)(([[:space:]]+(-[LPe@]+|--))*[[:space:]]+(-|([^-[:space:];&|)\\\\]|\\\\.)([^[:space:];&|)\\\\]|\\\\.)*))?([[:space:];&|)]|\$)" 6
