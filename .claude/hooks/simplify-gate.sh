@@ -15,7 +15,7 @@ case $input in
 esac
 if ! command -v jq >/dev/null 2>&1; then
   # Without a parser, block whenever the words `git` and `commit` both appear (not `commit-rules.md` and the like).
-  b='[^[:alnum:]_/.-]' git_word="(^|$b)git($b|\$)" commit_word="(^|$b)commit($b|\$)"
+  b='[^[:alnum:]_/.-]' git_word="(^|$b|/)git($b|\$)" commit_word="(^|$b)commit($b|\$)"
   [[ $input == *'"PreToolUse"'* && $input =~ $git_word && $input =~ $commit_word ]] &&
     block "simplify-gate needs jq to check this commit; install it (e.g. \`brew install jq\`) and retry."
   exit 0
@@ -46,10 +46,11 @@ content_key() {
   else head=none head_tree=$(git hash-object -t tree /dev/null); fi
   staged=-
   if [ "$index_tree" != "$head_tree" ] && [ "$index_tree" != "$worktree" ]; then
-    diverged=$(LC_ALL=C comm -12 <(git diff-tree -r --name-only --no-renames "$head_tree" "$index_tree") \
-      <(git diff-tree -r --name-only --no-renames "$index_tree" "$worktree"))
+    # Raw (-z) paths, so names git would quote still sort and compare correctly.
+    diverged=$(LC_ALL=C comm -12 <(git diff-tree -r -z --name-only --no-renames "$head_tree" "$index_tree" | tr '\0' '\n') \
+      <(git diff-tree -r -z --name-only --no-renames "$index_tree" "$worktree" | tr '\0' '\n'))
     [ -n "$diverged" ] && staged=$({ echo "$diverged"
-      git ls-tree -r "$index_tree" | awk -F'\t' 'NR == FNR { d[$0]; next } $2 in d' <(echo "$diverged") -
+      git ls-tree -r -z "$index_tree" | tr '\0' '\n' | awk -F'\t' 'NR == FNR { d[$0]; next } $2 in d' <(echo "$diverged") -
     } | git hash-object --stdin)
   fi
   key="$head $worktree $staged"
@@ -83,7 +84,7 @@ if [[ $masked == *'<<'* ]]; then
       [[ $line =~ ^[[:space:]]*"$heredoc_end"[[:space:]]*$ ]] && heredoc_end=""
       continue
     fi
-    masked+="$line;"
+    masked+="$line"$'\n'
     [[ $line == *'<<'* ]] || continue
     # Look for `<<` outside quoted strings and comments; a quoted delimiter (<<'EOF') keeps its text.
     probe=$line
@@ -92,13 +93,14 @@ if [[ $masked == *'<<'* ]]; then
     [[ $probe =~ $heredoc_re ]] && heredoc_end=${BASH_REMATCH[2]}
   done <<<"$lines"
 fi
-masked=${masked//$'\n'/;}
 quoted=()
 while [[ $masked =~ $quote_re ]]; do
   quoted+=("${BASH_REMATCH[1]}")
   masked=${masked/"${BASH_REMATCH[1]}"/__q$((${#quoted[@]} - 1))__}
 done
-[[ $masked == *'#'* ]] && masked=$(sed -E 's/(^|[[:space:];])#[^;]*/\1/g' <<<"$masked")
+# A comment runs to the end of its line, so strip comments before joining lines.
+[[ $masked == *'#'* ]] && masked=$(sed -E 's/(^|[[:space:];&|(])#.*/\1/' <<<"$masked")
+masked=${masked//$'\n'/;}
 
 # A command in command position: after a separator, a control keyword, env assignments or a wrapper (with options),
 # here `git` (optionally path-qualified) with optional global options.
@@ -110,7 +112,7 @@ commit_tail='[[:space:]]+commit([^[:alnum:]_-]|$)'
 commit_re="${cmd_pos}${git_bin}${opts_re}${commit_tail}"
 
 # A commit inside a quoted program for a nested shell (`bash -c '... git commit ...'`) can't be checked here.
-nested_re="${cmd_pos}((bash|sh|zsh|dash)([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[[:alpha:]]*c[[:alpha:]]*|eval)[[:space:]]+__q([0-9]+)__"
+nested_re="${cmd_pos}(([^[:space:];&|()]*/)?(bash|sh|zsh|dash)${opts_re}[[:space:]]+-[[:alpha:]]*c[[:alpha:]]*([[:space:]]+--)?|eval)[[:space:]]+__q([0-9]+)__"
 rest=$masked
 while [[ $rest =~ $nested_re ]]; do
   rest=${rest#*"${BASH_REMATCH[0]}"}
@@ -147,7 +149,7 @@ git_add="${git_bin}${opts_re}[[:space:]]+add([[:space:]]+(-[Auv]+|--all|--update
 safe_step="^[[:space:]({]*(${read_only}|${git_add})?[[:space:])}]*\$"
 IFS=';' read -ra steps <<<"$steps"
 for step in "${steps[@]}"; do
-  [[ $step =~ $safe_step ]] ||
+  [[ $step =~ $safe_step && $step != *--output* ]] ||
     block "Run \`git commit\` in its own Bash call (leading \`cd\`, plain \`git add\` or read-only commands are fine), so simplify-gate sees what it commits: $step"
 done
 
@@ -177,7 +179,7 @@ cd_each() {
   local text=$1
   while [[ $text =~ $2 ]]; do text=${text#*"${BASH_REMATCH[0]}"}; cd_arg "${BASH_REMATCH[$3]}"; done
 }
-cd_each "$before" "(^|[;&|({[:space:]])(cd|pushd)([[:space:]]+-[LPe@]+)*[[:space:]]+([^[:space:];&|)]+)" 4
+cd_each "$before" "(^|[;&|({])[[:space:]]*(cd|pushd)([[:space:]]+-[LPe@]+)*[[:space:]]+([^[:space:];&|)]+)" 4
 cd_each "$opts" '-C[[:space:]]+([^[:space:]]+)' 1
 
 repo_info || exit 0
