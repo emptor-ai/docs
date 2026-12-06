@@ -57,6 +57,7 @@ curl -X POST "$BASE/v1/buyer/asset/asset_types" \
 - `name` is the only required field. `buyerCompanyId` is derived from your key and cannot be set.
 - `applianceCategory`, `refrigerantTypeCode`, and `fullChargeLb` accept an **explicit `null` to clear** the class-level default. `fullChargeLb` must be positive when supplied.
 - `fullChargeLb` accepts at most 5 decimal places and 14 total digits, so up to 9 digits before the decimal point. The extra decimals let you store ounce conversions exactly, for example `0.0625` (1 oz), `0.03125` (half an ounce), or `0.00625` (a tenth of an ounce). OpenWrench rejects values with more precision with a `400` error. It does not round them.
+- `requiredFields` and `optionalFields` define the asset type's custom fields, each as a `key` (the field name) and a `type`. OpenWrench trims spaces around each `key`. Every name must be non-blank and unique across both lists, ignoring case. A blank name returns `400` with `Every field needs a name`. A repeated name, such as `Category` and `category `, returns `400` with `Field name 'Category' is used more than once`.
 - Passing an `id` upserts an existing type.
 
 Read with `GET /v1/buyer/asset/asset_types` and `GET /v1/buyer/asset/asset_types/{id}`.
