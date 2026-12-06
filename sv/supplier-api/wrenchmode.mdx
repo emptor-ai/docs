@@ -6,6 +6,8 @@ description: "Hämta körtid och arbetstid per tekniker från WrenchMode med Sup
 
 WrenchMode fångar vad tekniker faktiskt gör med sin tid: kör, arbetar, pausar. Supplier API exponerar den på två sätt: en **per-tekniker analyssammanställning** för rapportering, och den **råa händelseloggen** för granskning och per-besök-rekonstruktion.
 
+Interna team med en partner-API-nyckel läser samma data via `GET /v1/partners/wrench_mode/events` och `GET /v1/partners/wrench_mode/events/analytics/{fromDate}/{toDate}`, med samma filter och samma analysfönster. Endast dessa partnerrutter accepterar huvudet `X-Facility-Id` för att agera på en annan anläggning. Rutterna `/v1/supplier/wrench_mode/` avvisar det med `400`. Se [Internal Teams API](/sv/partners-api/introduction).
+
 Alla exempel förutsätter:
 
 ```bash
@@ -14,7 +16,7 @@ export KEY="<your-api-key>"
 export SECRET="<shared-secret>"
 ```
 
-## Analys per tekniker
+## Analys per tekniker {#per-technician-analytics}
 
 `GET /v1/supplier/wrench_mode/events/analytics/{fromDate}/{toDate}` returnerar en rad per tekniker med deras körtid, arbetstid och totalt över fönstret.
 
@@ -31,12 +33,12 @@ curl -H "X-API-KEY: $KEY" -H "OW-KEY: $SECRET" \
 Begränsningar:
 
 - Båda datumen är `yyyy-MM-dd`, och fönstret får spänna **högst en månad**. Dela längre intervall i månadsstora anrop.
-- Datumen är UTC-dygn om du inte skickar `timezone` (se [Tidszoner](#tidszoner)). OpenWrench kontrollerar en-månads-taket på datumen som de skickas, innan den tillämpar zonen.
+- Datumen är UTC-dygn om du inte skickar `timezone` (se [Tidszoner](#time-zones)). OpenWrench kontrollerar en-månads-taket på datumen som de skickas, innan den tillämpar zonen.
 - Sammanställningen täcker din API-nyckels leverantörsanläggning. En nyckel vars kontakt inte är kopplad till en leverantörsanläggning får `401`.
 
 Körtiden inkluderar körningar till en teknikers hemadress, till exempel hemresan i slutet av dagen eller tillbaka till en verkstad mitt på dagen. Sammanställningen ignorerar fortfarande händelser utan vare sig plats eller hemadress.
 
-## Den råa händelseloggen
+## Den råa händelseloggen {#the-raw-event-log}
 
 `GET /v1/supplier/wrench_mode/events` returnerar de underliggande händelserna, tenant-avgränsade till din leverantör. Filter:
 
@@ -47,7 +49,7 @@ Körtiden inkluderar körningar till en teknikers hemadress, till exempel hemres
 | `eventTypes` | Kommaseparerad. Giltiga värden: `began_trip`, `trip_paused`, `trip_resumed`, `arrived`, `trip_cancelled`, `drive_note`, `started_work`, `ended_work`, `location_started`, `location_paused`, `location_resumed`, `location_ended`. Okända värden avvisas med `400`. |
 | `supplierEmails` | Kommaseparerade e-postadresser för tekniker, matchas skiftlägesokänsligt. |
 | `fromDate`, `toDate` | `yyyy-MM-dd`; felaktiga datum ger `400`. `fromDate` börjar vid dygnets start och `toDate` inkluderar hela sitt dygn. |
-| `timezone` | IANA-zonnamn, till exempel `America/Chicago` eller `UTC`, som `fromDate` och `toDate` läses i. Standard är UTC-dygn. Se [Tidszoner](#tidszoner). |
+| `timezone` | IANA-zonnamn, till exempel `America/Chicago` eller `UTC`, som `fromDate` och `toDate` läses i. Standard är UTC-dygn. Se [Tidszoner](#time-zones). |
 
 Standardpaginering (`offset`, `limit` max 25, `sort_by`, `order`) gäller förutom under `scheduleId`. En formatfälla: ett närvarande men tomt CSV-filter (till exempel `eventTypes=,`) avvisas som felaktigt istället för att ignoreras.
 
@@ -77,7 +79,7 @@ En hemresa är en resehändelse (`began_trip`, `trip_paused`, `trip_resumed`, `t
 }
 ```
 
-## Tidszoner
+## Tidszoner {#time-zones}
 
 Båda WrenchMode-rutterna accepterar en valfri frågeparameter `timezone`. Den anger zonen som `fromDate` och `toDate` läses i, så att ett dygn motsvarar teknikernas lokala dygn i stället för ett UTC-dygn.
 
@@ -99,13 +101,13 @@ curl -H "X-API-KEY: $KEY" -H "OW-KEY: $SECRET" \
   "$BASE/v1/supplier/wrench_mode/events/analytics/2026-10-05/2026-10-11?timezone=America/Chicago"
 ```
 
-## Att välja mellan dem
+## Att välja mellan dem {#choosing-between-them}
 
 - **Analys** för dashboards, löner och utnyttjanderapporter: en siffra per tekniker per period, pausberäkningen redan gjord.
 - **Råa händelser** för att granska en misstänkt totalsumma, rekonstruera ett besök minut för minut eller mata ditt eget analyslager.
 - **Per-besök**-frågor besvaras oftast bättre av servicebesöks-utökningen `GET /v1/supplier/work_order/service_calls/{id}/with_work_logs`, som returnerar exakt de händelser som ligger i besökets in-/utcheckningsfönster plus paus-exkluderade `trueWorkTimeMillis`. Se [Servicebesök](/sv/supplier-api/service-calls#läsa-tillbaka-ett-servicebesök).
 
-## Beprövade mönster
+## Beprövade mönster {#worked-patterns}
 
 **Veckovis lönehämtning.** Varje måndag, anropa analys för föregående vecka, matcha på teknikernas e-postadress mot ditt lönesystem och använd arbete + körtid som betald-timmar-underlag. Hemresan räknas in i den totala körtiden, även om den inte faktureras på någon arbetsorder. Ett anrop per vecka per anläggning håller dig långt under hastighetsgränsen.
 

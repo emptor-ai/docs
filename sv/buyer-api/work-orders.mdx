@@ -219,6 +219,8 @@ curl -X POST "$BASE/v1/buyer/work_order/work_orders/status_update/work_reviewed_
 
 Varje statusåtgärd returnerar den uppdaterade arbetsordern i standardhöljet.
 
+`work_reviewed_and_completed` kan returnera en annan status än `WorkReviewedAndCompleted` när arbetsordern har en leverantörsfaktura. Om fakturan redan är publicerad flyttas arbetsordern till den status som motsvarar den: `PaymentMade` för en `paid` faktura och `Invoiced` för alla andra publicerade statusar. Om OpenWrench automatiskt publicerar ett fakturautkast när arbetet slutförs flyttas arbetsordern till `Invoiced`. Utan faktura, med en `draft`-faktura som inte publiceras automatiskt eller med en `void`-faktura förblir statusen `WorkReviewedAndCompleted`. I samtliga fall är `displayStatus` `Completed`.
+
 ### Avbokningslås medan en tekniker är incheckad
 
 Företag kan aktivera ett avbokningslås som håller arbetsordrar öppna medan en tekniker är på plats. Med låset aktiverat avvisar OpenWrench varje avbokning med `409 Conflict` om en tekniker är aktivt incheckad på något av arbetsorderns servicebesök. Detta täcker besök på själva arbetsordern och besök på dess underentreprenad-arbetsordrar. OpenWrench blockerar på samma sätt avbokning av ett underkontrakt vars status propageras till rotarbetsordern, och sparar ingenting på någon av arbetsordrarna.
@@ -255,6 +257,8 @@ När din integration får detta `409`, vänta tills teknikern checkar ut (eller 
 | `PartsRequested`, `PartsOnOrder`, `PartsReceived` | Leverantören | Reservdelsanskaffning pågår. |
 | `WaitingForReview` | Leverantören | Arbetet är klart, väntar på din granskning. |
 | `WorkReviewedAndCompleted` | Köparen | Du har granskat och stängt jobbet. |
+| `Invoiced` | Systemet | Slutförd, med en publicerad leverantörsfaktura som ännu inte är betald. |
+| `PaymentMade` | Systemet | Slutförd, och leverantörsfakturan är betald. |
 | `WorkUnsatisfactory` | Köparen | Du har avvisat det utförda arbetet. |
 | `CancelledWithReason` | Köparen | Avbrutet. |
 

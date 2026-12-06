@@ -6,6 +6,8 @@ description: "Extrae tiempos de conducción y trabajo por técnico desde WrenchM
 
 WrenchMode captura qué hacen realmente los técnicos con su tiempo: conducir, trabajar, pausar. La Supplier API lo expone de dos maneras: un **resumen analítico por técnico** para reportería, y el **registro bruto de eventos** para auditoría y reconstrucción por visita.
 
+Los equipos internos con una clave de la API de socios leen los mismos datos en `GET /v1/partners/wrench_mode/events` y `GET /v1/partners/wrench_mode/events/analytics/{fromDate}/{toDate}`, con los mismos filtros y la misma ventana de analítica. Solo estas rutas de socios aceptan el encabezado `X-Facility-Id` para actuar en otra instalación. Las rutas `/v1/supplier/wrench_mode/` lo rechazan con `400`. Consulta la [Internal Teams API](/es/partners-api/introduction).
+
 Todos los ejemplos asumen:
 
 ```bash
@@ -14,7 +16,7 @@ export KEY="<your-api-key>"
 export SECRET="<shared-secret>"
 ```
 
-## Analítica por técnico
+## Analítica por técnico {#per-technician-analytics}
 
 `GET /v1/supplier/wrench_mode/events/analytics/{fromDate}/{toDate}` devuelve una fila por técnico con su tiempo de conducción, tiempo de trabajo y total en la ventana.
 
@@ -31,12 +33,12 @@ curl -H "X-API-KEY: $KEY" -H "OW-KEY: $SECRET" \
 Restricciones:
 
 - Ambas fechas son `yyyy-MM-dd`, y la ventana puede abarcar **como máximo un mes**. Divide rangos más largos en llamadas del tamaño de un mes.
-- Las fechas son días UTC a menos que envíes `timezone` (consulta [Zonas horarias](#zonas-horarias)). OpenWrench verifica el tope de un mes sobre las fechas tal como las envías, antes de aplicar la zona.
+- Las fechas son días UTC a menos que envíes `timezone` (consulta [Zonas horarias](#time-zones)). OpenWrench verifica el tope de un mes sobre las fechas tal como las envías, antes de aplicar la zona.
 - El resumen cubre la instalación de proveedor de tu clave de API. Una clave cuyo contacto no esté adjunto a una instalación de proveedor obtiene `401`.
 
 El tiempo de conducción incluye los trayectos a la dirección de casa de un técnico, como el regreso a casa al final del día o la vuelta a un taller a mitad del día. El resumen sigue ignorando los eventos sin ubicación ni dirección de casa.
 
-## El registro bruto de eventos
+## El registro bruto de eventos {#the-raw-event-log}
 
 `GET /v1/supplier/wrench_mode/events` devuelve los eventos subyacentes, limitados por inquilino a tu proveedor. Filtros:
 
@@ -47,7 +49,7 @@ El tiempo de conducción incluye los trayectos a la dirección de casa de un té
 | `eventTypes` | Separados por coma. Valores válidos: `began_trip`, `trip_paused`, `trip_resumed`, `arrived`, `trip_cancelled`, `drive_note`, `started_work`, `ended_work`, `location_started`, `location_paused`, `location_resumed`, `location_ended`. Los valores desconocidos se rechazan con `400`. |
 | `supplierEmails` | Correos de técnicos separados por coma, comparados sin distinguir mayúsculas. |
 | `fromDate`, `toDate` | `yyyy-MM-dd`; las fechas mal formadas son `400`. `fromDate` empieza al inicio de su día y `toDate` incluye su día completo. |
-| `timezone` | Nombre de zona IANA, como `America/Chicago` o `UTC`, en la que se leen `fromDate` y `toDate`. Por defecto, días UTC. Consulta [Zonas horarias](#zonas-horarias). |
+| `timezone` | Nombre de zona IANA, como `America/Chicago` o `UTC`, en la que se leen `fromDate` y `toDate`. Por defecto, días UTC. Consulta [Zonas horarias](#time-zones). |
 
 Aplica la paginación estándar (`offset`, `limit` máx. 25, `sort_by`, `order`) excepto bajo `scheduleId`. Una trampa de formato: un filtro CSV presente pero vacío (por ejemplo `eventTypes=,`) se rechaza como mal formado en lugar de ignorarse.
 
@@ -77,7 +79,7 @@ Un viaje a casa es un evento de viaje (`began_trip`, `trip_paused`, `trip_resume
 }
 ```
 
-## Zonas horarias
+## Zonas horarias {#time-zones}
 
 Ambas rutas de WrenchMode aceptan un parámetro de consulta opcional `timezone`. Define la zona en la que se leen `fromDate` y `toDate`, para que un día coincida con el día local de tus técnicos en lugar de un día UTC.
 
@@ -99,13 +101,13 @@ curl -H "X-API-KEY: $KEY" -H "OW-KEY: $SECRET" \
   "$BASE/v1/supplier/wrench_mode/events/analytics/2026-10-05/2026-10-11?timezone=America/Chicago"
 ```
 
-## Cuándo elegir cada uno
+## Cuándo elegir cada uno {#choosing-between-them}
 
 - **Analítica** para tableros, nómina y reportes de utilización: un número por técnico por período, con la matemática de pausas ya hecha.
 - **Eventos brutos** para auditar un total sospechoso, reconstruir una visita minuto a minuto o alimentar tu propio warehouse analítico.
 - Las preguntas **por visita** suelen atenderse mejor con la expansión de llamada de servicio `GET /v1/supplier/work_order/service_calls/{id}/with_work_logs`. Devuelve exactamente los eventos en la ventana de check-in/check-out de la visita más `trueWorkTimeMillis` sin pausas. Consulta [Llamadas de servicio](/es/supplier-api/service-calls#volver-a-leer-una-llamada-de-servicio).
 
-## Patrones aplicados
+## Patrones aplicados {#worked-patterns}
 
 **Extracción semanal de nómina.** Cada lunes, llama a analítica para la semana anterior, cruza por correo del técnico contra tu sistema de nómina y usa el tiempo de trabajo + conducción como la entrada de horas pagadas. El trayecto a casa cuenta en el total de tiempo de conducción, aunque no se factura a ninguna orden de trabajo. Una llamada por semana por instalación te mantiene muy por debajo del límite de tasa.
 
