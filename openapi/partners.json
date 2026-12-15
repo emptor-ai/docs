@@ -4120,6 +4120,28 @@
             "format": "date",
             "description": "ISO 8601 date (yyyy-MM-dd)"
           },
+          "internalAttachments": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileName": {
+                  "type": "string"
+                },
+                "fileId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fileName",
+                "fileId"
+              ]
+            },
+            "description": "Internal files attached to the purchase order in the OpenWrench web app, such as a vendor quote or packing slip. For your team only: they are not sent to the vendor with the purchase order email or listed on the purchase order PDF. Read-only in this API; the create endpoint ignores this field."
+          },
           "createdAt": {
             "type": [
               "string",
