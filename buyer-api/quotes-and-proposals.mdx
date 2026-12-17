@@ -4,7 +4,7 @@ sidebarTitle: "Quotes & proposals"
 description: "Read supplier quote proposals with the OpenWrench Buyer API: statuses, line-item sections, scoping rules, and how proposals fit the approval workflow."
 ---
 
-When work needs pricing before it proceeds, suppliers submit **proposals** (quotes) against the work order. Through the Buyer API, proposals are **read-only**: you list them, inspect line items, and reconcile them against invoices. Approving or declining a proposal happens in the OpenWrench app.
+When work needs pricing before it proceeds, suppliers submit **proposals** (quotes) against the work order. Suppliers can also bid on an RFP raised without a work order, on one or more of your locations. Through the Buyer API, proposals are **read-only**: you list them, inspect line items, and reconcile them against invoices. Approving or declining a proposal happens in the OpenWrench app.
 
 All examples assume:
 
@@ -66,8 +66,8 @@ curl -G "$BASE/v1/buyer/quote/proposals" \
 | `status`, `statuses` | The proposal status, lowercase: `pending`, `awarded`, or `declined`. `statuses` takes a comma-separated list (`statuses=pending,awarded`). |
 | `search` | Part of the work order title. A numeric value also matches the proposal id or the work order id exactly. |
 | `workOrderId` | Proposals on one work order. |
-| `locationId`, `locationIds` | Proposals for these locations. Get location ids from [`GET /v1/buyer/location/locations`](/buyer-api/assets-and-locations#locations). |
-| `regionIds` | Proposals for work orders at locations in these regions. |
+| `locationId`, `locationIds` | Proposals for these locations, including proposals on an RFP without a work order that covers any of them. Get location ids from [`GET /v1/buyer/location/locations`](/buyer-api/assets-and-locations#locations). |
+| `regionIds` | Proposals for work orders at locations in these regions, or on an RFP without a work order that covers such a location. |
 | `problemTypeIds` | Proposals whose work order has these problem types. Get ids from [`GET /v1/buyer/work_order/problem_types`](/buyer-api/work-orders#problem-types). |
 | `woPriorityIds` | Proposals whose work order has these priorities. |
 | `isCapex` | `true` returns only proposals for work orders flagged as capital expenditure; `false` leaves them out. |
@@ -97,7 +97,9 @@ curl -H "X-API-KEY: $KEY" -H "OW-KEY: $SECRET" \
 
 The money is broken into the same sections as invoices: `laborLineItems`, `materialLineItems`, `travelLineItems`, `freightLineItems`, and `miscLineItems`. Each section has its own tax rate and `...TotalBeforeTax`, and the sections roll up to `totalBeforeTax`, `tax`, and `totalAfterTax`. **Monetary values serialize as strings**; parse them as decimals, not floats, if you are doing arithmetic.
 
-Other useful fields: `workOrderId`, `supplierFacilityId`, `workOrderNTEBeforeApproval` (the work order's not-to-exceed at submission time), `proposalPdfLink`, `attachments`, `submittedAt`, and `approvedAt`.
+Other useful fields: `workOrderId`, `requestForProposalId`, `supplierFacilityId`, `workOrderNTEBeforeApproval` (the work order's not-to-exceed at submission time), `proposalPdfLink`, `attachments`, `submittedAt`, and `approvedAt`.
+
+A proposal on an RFP without a work order has `workOrderId`, `locationId`, and `buyerFacilityId` set to `null`. Use `requestForProposalId` to tie it back to its RFP.
 
 ## Where proposals fit the flow
 

@@ -24,7 +24,7 @@ Proposals and invoices share a line-item structure. Amounts are **strings that m
 
 ## Proposals (quotes)
 
-`POST /v1/supplier/quote/proposals` creates the proposal directly in **`pending`** status under your facility; there is no separate submit step. Required: `workOrderId` and `totalAfterTax`.
+`POST /v1/supplier/quote/proposals` creates the proposal directly in **`pending`** status under your facility; there is no separate submit step. Required: `totalAfterTax`, plus `workOrderId` for a work order or `requestForProposalId` for an RFP that has no work order.
 
 ```bash
 curl -X POST "$BASE/v1/supplier/quote/proposals" \
@@ -49,6 +49,8 @@ Behavior to know:
 - `locationId`, `buyerFacilityId`, and `buyerCompanyId` are derived from the work order; you cannot set them.
 - Unset tax fields and section totals default to `"0"`.
 - `requestForProposalId` defaults to the work order's RFP when omitted.
+- A buyer can raise an RFP without a work order, on one or more of its locations. To bid on one, send `requestForProposalId` and leave out `workOrderId`. Your facility must be an invited bidder on that RFP. `buyerCompanyId` comes from the RFP, and the proposal's `workOrderId`, `locationId`, and `buyerFacilityId` are `null`.
+- Sending only `requestForProposalId` for an RFP raised on a work order returns `400` with `workOrderId is required for a quote on RFP <id>`. Sending neither id returns `400` with `Either workOrderId or requestForProposalId is required`.
 - `proposalPdfLink`, if sent, must be a valid URL. `attachments` take `FileDetails` from the [file upload endpoint](/supplier-api/files-and-users).
 - Passing an `id` updates an existing proposal.
 
