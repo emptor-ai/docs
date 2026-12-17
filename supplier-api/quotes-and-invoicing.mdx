@@ -51,6 +51,7 @@ Behavior to know:
 - `requestForProposalId` defaults to the work order's RFP when omitted.
 - `proposalPdfLink`, if sent, must be a valid URL. `attachments` take `FileDetails` from the [file upload endpoint](/supplier-api/files-and-users).
 - Passing an `id` updates an existing proposal.
+- You can't add a proposal to a work order that already has a published invoice (`pending`, `approved`, `processing`, or `paid`), whichever supplier sent it. OpenWrench returns `409 Conflict` with the message `This work order already has a published invoice. Please unpublish the invoice to add a quote.` Draft, disputed, past-due, transferred, and void invoices don't block the proposal.
 
 Track the outcome by re-fetching: `status` moves from `pending` to `awarded` or `declined` (decline reasons appear in `declineNotes`). List with `GET /v1/supplier/quote/proposals` (see [filtering lists](#filtering-lists)), read one with `GET /v1/supplier/quote/proposals/{id}`.
 

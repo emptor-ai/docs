@@ -4846,6 +4846,16 @@
               }
             }
           },
+          "409": {
+            "description": "The work order already has a published invoice (pending, approved, processing or paid) from any supplier. Unpublish the invoice before adding a quote.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limit exceeded (10 requests per 20-second window)",
             "content": {
