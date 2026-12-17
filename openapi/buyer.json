@@ -13098,7 +13098,11 @@
             ]
           },
           "workOrderId": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Work order the proposal is for. Null when the proposal answers an RFP that has no work order."
           },
           "workOrder": {
             "anyOf": [
@@ -13117,10 +13121,18 @@
             ]
           },
           "locationId": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Location of the work order. Null when the proposal answers an RFP that has no work order."
           },
           "buyerFacilityId": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Buyer facility of the work order. Null when the proposal answers an RFP that has no work order."
           },
           "buyerCompanyId": {
             "type": "integer"
@@ -13179,9 +13191,6 @@
           "totalBeforeTax",
           "totalAfterTax",
           "supplierFacilityId",
-          "workOrderId",
-          "locationId",
-          "buyerFacilityId",
           "buyerCompanyId",
           "isBuyerUploaded",
           "isDeleted"

@@ -4811,7 +4811,7 @@
       "post": {
         "operationId": "createProposal",
         "summary": "Create (submit) a proposal",
-        "description": "Creates a proposal for a work order. Not available to internal-service-team keys (their supplier company is private to a buyer). The proposal is created directly in \"pending\" status under the API key's supplier facility.",
+        "description": "Creates a proposal for a work order, or for an RFP that has no work order. Not available to internal-service-team keys (their supplier company is private to a buyer). The proposal is created directly in \"pending\" status under the API key's supplier facility.",
         "tags": [
           "Proposals"
         ],
@@ -4867,7 +4867,7 @@
                   "workOrderId": {
                     "type": "integer",
                     "format": "int64",
-                    "description": "REQUIRED. Work order the proposal is for; must exist. locationId, buyerFacilityId and buyerCompanyId are derived from it."
+                    "description": "Work order the proposal is for; must exist. locationId, buyerFacilityId and buyerCompanyId are derived from it. Required unless you send requestForProposalId for an RFP that has no work order."
                   },
                   "totalAfterTax": {
                     "type": "string",
@@ -5151,7 +5151,7 @@
                   "requestForProposalId": {
                     "type": "integer",
                     "format": "int64",
-                    "description": "Defaults to the work order's RFP when omitted"
+                    "description": "RFP the proposal answers. Defaults to the work order's RFP when omitted. For an RFP that has no work order, send this instead of workOrderId: buyerCompanyId is derived from the RFP, and workOrderId, locationId and buyerFacilityId stay null."
                   },
                   "isAiParsed": {
                     "type": "boolean",
@@ -5166,7 +5166,6 @@
                   }
                 },
                 "required": [
-                  "workOrderId",
                   "totalAfterTax"
                 ],
                 "description": "Proposal create payload (verified against the shared proposal constructor). status is always forced to \"pending\" and supplierFacilityId to the API key's facility; caller values for them are ignored. Monetary values are strings and are validated as parseable numbers - laborLineItems require numeric hourlyRate and amount, materialLineItems numeric quantity, amount and unitPrice. Unknown fields are ignored."
@@ -11902,8 +11901,16 @@
             ]
           },
           "workOrderId": {
-            "type": "integer",
-            "format": "int64"
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Work order the proposal is for. Null when the proposal answers an RFP that has no work order."
           },
           "workOrderNTEBeforeApproval": {
             "anyOf": [
@@ -11916,11 +11923,27 @@
             ]
           },
           "locationId": {
-            "type": "integer",
-            "format": "int64"
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Location of the work order. Null when the proposal answers an RFP that has no work order."
           },
           "buyerFacilityId": {
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Buyer facility of the work order. Null when the proposal answers an RFP that has no work order."
           },
           "buyerCompanyId": {
             "type": "integer"
