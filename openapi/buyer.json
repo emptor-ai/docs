@@ -8755,11 +8755,14 @@
             "type": "string",
             "enum": [
               "text",
-              "user"
-            ]
+              "user",
+              "userGroup"
+            ],
+            "description": "text is a run of note text. user is an @mention of a contact. userGroup is an @mention of a user group, added in the OpenWrench apps."
           },
           "value": {
-            "type": "string"
+            "type": "string",
+            "description": "The text for a text element, the contact's email for a user element, or the numeric user group id (as a string) for a userGroup element."
           },
           "userObject": {
             "anyOf": [
@@ -8858,6 +8861,41 @@
             "items": {
               "$ref": "#/components/schemas/NoteReadDetail"
             }
+          },
+          "reactions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "emoji": {
+                  "type": "string",
+                  "description": "The emoji exactly as it was sent, including any variation selector (for example 🛠️)."
+                },
+                "reactors": {
+                  "type": "array",
+                  "description": "Everyone who reacted with this emoji.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "email": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "The reactor's full name, or null."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Emoji reactions people added to this note in the OpenWrench apps, one entry per distinct emoji in the order each emoji was first used. Empty when nobody reacted."
           },
           "noteAddedByContact": {
             "anyOf": [
