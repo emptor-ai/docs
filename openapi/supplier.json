@@ -9110,6 +9110,49 @@
               }
             ]
           },
+          "reactions": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "emoji": {
+                      "type": "string",
+                      "description": "The emoji exactly as it was sent, including any variation selector (for example 🛠️)."
+                    },
+                    "reactors": {
+                      "type": "array",
+                      "description": "Everyone who reacted with this emoji.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "email": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "The reactor's full name, or null."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Emoji reactions people added to this note in the OpenWrench apps, one entry per distinct emoji in the order each emoji was first used. Empty when nobody reacted."
+          },
           "noteAddedByContact": {
             "anyOf": [
               {

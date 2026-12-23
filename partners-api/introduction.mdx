@@ -5,7 +5,7 @@ description: "Purchasing and inventory access for your internal service teams: p
 icon: "boxes-stacked"
 ---
 
-The Internal Teams API is the integration surface for the systems behind your in-house service teams' purchasing and inventory. It covers purchase requests and their line items, purchase orders through receipt, parts and equipment catalogs, stock locations, and the parts consumed on work orders.
+The Internal Teams API is the integration surface for the systems behind your in-house service teams' purchasing and inventory. It covers purchase requests and their line items, purchase orders through receipt, parts and equipment catalogs, stock locations, and the parts consumed on work orders. It also exposes technicians' [WrenchMode](/supplier-api/wrenchmode) drive and work time.
 
 ## Base URL
 
@@ -52,7 +52,7 @@ Errors:
 { "message": "Human-readable message", "type": "NotFoundException", "status": "error", "traceId": "abc123def45" }
 ```
 
-`401` means a missing or invalid key; `400` covers bad input, bad filters, and permission denials; `429` is the rate limit.
+`401` means a missing or invalid key; `400` covers bad input, bad filters, and permission denials; `403` means the `X-Facility-Id` header names a facility you can't act at; `429` is the rate limit.
 
 ## Pagination and filtering
 
