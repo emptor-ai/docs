@@ -255,6 +255,7 @@ When your integration receives this `409`, wait for the technician to check out 
 | `TechAssigned`, `TechScheduled`, `TechRescheduled` | Supplier | Service call created or (re)scheduled. |
 | `TechWorkingOnSite` | Supplier | Technician checked in. |
 | `PartsRequested`, `PartsOnOrder`, `PartsReceived` | Supplier | Parts procurement in progress. |
+| `OnHoldWithReason` | Buyer or supplier | Placed on hold in the OpenWrench app, with the reason in `onHoldReason`. Releasing the hold returns the work order to its status before the hold. |
 | `WaitingForReview` | Supplier | Work finished, awaiting your review. |
 | `WorkReviewedAndCompleted` | Buyer | You reviewed and closed the job. |
 | `Invoiced` | System | Completed, with a published supplier invoice that is not yet paid. |
