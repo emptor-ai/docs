@@ -9561,6 +9561,13 @@
             ],
             "format": "date-time"
           },
+          "onHoldReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason given when the work order was placed on hold with a reason (`status` is `OnHoldWithReason`), up to 1000 characters. `null` in every other status: OpenWrench clears it when the hold is released or another status replaces it."
+          },
           "description": {
             "type": [
               "string",

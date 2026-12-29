@@ -167,7 +167,7 @@ Three lightweight signals while the job is in flight:
 
 A buyer can stop its internal service team from putting work orders on hold. The per-team setting is `allowToPlaceWorkOrdersOnHold`. It is on by default, and the buyer can turn it off for an internal team.
 
-When the setting is off, Supplier API keys that belong to that internal team cannot move a work order into an On Hold status. The On Hold statuses are `WaitingForProposal`, `WaitingForProposalApproval`, `PartsRequested`, `PartsOnOrder`, and `DelayedByThirdParty`. The block applies to:
+When the setting is off, Supplier API keys that belong to that internal team cannot move a work order into an On Hold status. The On Hold statuses are `WaitingForProposal`, `WaitingForProposalApproval`, `PartsRequested`, `PartsOnOrder`, `DelayedByThirdParty`, and `OnHoldWithReason`. The block applies to:
 
 - `POST .../status_update/parts_requested` and `POST .../status_update/parts_ordered`.
 - Service call [check-out](/supplier-api/service-calls#3-check-out-and-set-the-outcome) and remote check-out with an On Hold `checkOutStatus`.
