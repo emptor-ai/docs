@@ -10863,11 +10863,19 @@
               "type": "string"
             }
           },
-          "sendApprovedInvoicesToEmails": {
+          "sendApprovedRmInvoicesToEmails": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Email addresses OpenWrench sends an invoice to when it is approved and its work order is not flagged as CapEx (repair and maintenance). When the list is empty, no email is sent."
+          },
+          "sendApprovedCapexInvoicesToEmails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Email addresses OpenWrench sends an invoice to when it is approved and its work order is flagged as CapEx (`isCapex`). When the list is empty, no email is sent. The R&M list is not used as a fallback."
           },
           "sendApprovedQuotesToEmails": {
             "type": "array",
