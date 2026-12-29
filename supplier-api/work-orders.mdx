@@ -99,6 +99,7 @@ Keys are case-sensitive. A singular key (`status`) takes one value; the plural k
 | `pastDue` | `true` returns open work whose due date has passed; `false` returns open work that is not yet due. Closed work (`Completed` or `Cancelled`) and work with no due date match neither value. |
 | `pastSchedule` | Like `pastDue`, on the scheduled visit date: `true` returns open work whose scheduled date has passed. |
 | `pastEstimatedCompletion` | Like `pastDue`, on the estimated completion date you set for the work order. When you haven't set one, the due date is used. |
+| `noTechnicianActivityForDays` | Work assigned to a supplier more than this many days ago with no technician activity in that time. For example, `noTechnicianActivityForDays=7&displayStatus=InProgress` finds stalled jobs. Technician activity is a save or note by a user with the field technician role at the assigned supplier. Office users and views don't count, and reassigning the work order to another supplier resets it. Values that aren't a positive whole number are ignored. |
 | `unscheduledOrPastSchedule` | `true` returns work with no scheduled date, or whose scheduled date has passed: work that needs scheduling attention. Closed work is included, so add `isActive=true` to see only open work. |
 
 ### Filter value rules

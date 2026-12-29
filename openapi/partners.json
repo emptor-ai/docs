@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenWrench Internal Teams API",
     "version": "1.0.0",
-    "description": "External partners API for OpenWrench supplier inventory: purchase requests, purchase orders, receipts, parts, equipment types, vendors, stock locations, per-stock-location inventory, and work order part/equipment usage.\n\n## Authentication\nEvery request must include an API key in the `X-API-KEY` header. Requests with a missing or invalid key receive `401 Unauthorized`. All data is scoped to the supplier company/facility of the contact the API key belongs to.\n\n## Rate limiting\nEach API key is limited to 10 requests per 20-second window. Requests beyond that receive `429 Too Many Requests`.\n\n## Response envelope\nSingle-entity responses are wrapped as `{ \"type\": \"<EntityName>\", \"data\": { ... }, \"status\": \"ok\" }`. List responses are wrapped as `{ \"type\": \"<EntityName>\", \"data\": [ ... ], \"count\": <total>, \"status\": \"ok\" }` where `count` is the total number of matching records. Count endpoints return `{ \"type\": \"Count\", \"data\": <integer>, \"status\": \"ok\" }`. Errors are returned as `{ \"message\": \"...\", \"type\": \"<ExceptionType>\", \"status\": \"error\", \"traceId\": \"...\" }` with HTTP status 400 (bad input), 401 (missing/invalid key), 404 (not found), or 429 (rate limited).\n\n## Pagination and filtering\nList endpoints accept `offset`, `limit` (default 10, max 25), `sort_by`, and `order` (`asc`|`desc`) query parameters. Any other query parameter is passed through as an equality filter on the corresponding entity column.\n\n## Date formats\nDate-time fields serialize as strings in one of two shapes depending on the underlying type: ISO 8601 with offset (e.g. `2026-08-14T13:05:22.000-07:00`) for most timestamps, or `yyyy-MM-dd HH:mm:ss.S` (space-separated, no offset) for database timestamp fields. Plain dates are `yyyy-MM-dd`. When sending date-times, ISO 8601 is accepted.\n\n## API keys\nThese endpoints require a **partner API key**, which is separate from buyer and supplier API keys. A buyer API key will not authenticate against `/v1/partners/` endpoints. Contact support@useopenwrench.com to have a partner key issued.\n\n## Required headers\nEvery request must carry BOTH `X-API-KEY` (your API key) and `OW-KEY` (the OpenWrench shared secret issued with it). Requests missing either return 401."
+    "description": "External partners API for OpenWrench supplier inventory: purchase requests, purchase orders, receipts, parts, equipment types, vendors, stock locations, per-stock-location inventory, work order part/equipment usage, and WrenchMode technician time.\n\n## Authentication\nEvery request must include an API key in the `X-API-KEY` header. Requests with a missing or invalid key receive `401 Unauthorized`. All data is scoped to the supplier company/facility of the contact the API key belongs to.\n\n## Rate limiting\nEach API key is limited to 10 requests per 20-second window. Requests beyond that receive `429 Too Many Requests`.\n\n## Response envelope\nSingle-entity responses are wrapped as `{ \"type\": \"<EntityName>\", \"data\": { ... }, \"status\": \"ok\" }`. List responses are wrapped as `{ \"type\": \"<EntityName>\", \"data\": [ ... ], \"count\": <total>, \"status\": \"ok\" }` where `count` is the total number of matching records. Count endpoints return `{ \"type\": \"Count\", \"data\": <integer>, \"status\": \"ok\" }`. Errors are returned as `{ \"message\": \"...\", \"type\": \"<ExceptionType>\", \"status\": \"error\", \"traceId\": \"...\" }` with HTTP status 400 (bad input), 401 (missing/invalid key), 404 (not found), or 429 (rate limited).\n\n## Pagination and filtering\nList endpoints accept `offset`, `limit` (default 10, max 25), `sort_by`, and `order` (`asc`|`desc`) query parameters. Any other query parameter is passed through as an equality filter on the corresponding entity column.\n\n## Date formats\nDate-time fields serialize as strings in one of two shapes depending on the underlying type: ISO 8601 with offset (e.g. `2026-08-14T13:05:22.000-07:00`) for most timestamps, or `yyyy-MM-dd HH:mm:ss.S` (space-separated, no offset) for database timestamp fields. Plain dates are `yyyy-MM-dd`. When sending date-times, ISO 8601 is accepted.\n\n## API keys\nThese endpoints require a **partner API key**, which is separate from buyer and supplier API keys. A buyer API key will not authenticate against `/v1/partners/` endpoints. Contact support@useopenwrench.com to have a partner key issued.\n\n## Required headers\nEvery request must carry BOTH `X-API-KEY` (your API key) and `OW-KEY` (the OpenWrench shared secret issued with it). Requests missing either return 401.\n\n## Acting at another facility\nBy default, requests act at the API key contact's saved facility. To act at a different facility for a single request, send its id in the optional `X-Facility-Id` header. List the facilities the key can act at with `GET /v1/partners/supplier_contacts/search_facility_access`. A value that is not a number returns 400, and a facility the contact has no access to returns 403. The header does not change the contact's saved facility."
   },
   "servers": [
     {
@@ -20,6 +20,10 @@
     {
       "name": "Ping",
       "description": "Health/authentication check"
+    },
+    {
+      "name": "Facilities",
+      "description": "Facilities the API key's contact can act at"
     },
     {
       "name": "Purchase Requests",
@@ -66,6 +70,10 @@
       "description": "Individual equipment held per stock location"
     },
     {
+      "name": "WrenchMode",
+      "description": "Technician drive and work time logged in WrenchMode"
+    },
+    {
       "name": "Work Order Parts and Equipment",
       "description": "Parts and equipment used on work orders"
     }
@@ -94,6 +102,78 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FacilityId"
+          }
+        ]
+      }
+    },
+    "/v1/partners/supplier_contacts/search_facility_access": {
+      "get": {
+        "operationId": "listAccessibleFacilities",
+        "summary": "List accessible facilities",
+        "description": "Lists the supplier facilities the API key's contact can act at. These are the ids accepted in the `X-Facility-Id` header. Filter by facility name or display name with the `search` query parameter.",
+        "tags": [
+          "Facilities"
+        ],
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Matches facility name or display name"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Order"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierFacilityListResponse"
+                },
+                "example": {
+                  "type": "SupplierFacility",
+                  "data": [
+                    {
+                      "id": 20,
+                      "name": "Northside Depot",
+                      "displayName": "Northside Depot",
+                      "status": "active"
+                    }
+                  ],
+                  "count": 1,
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -132,6 +212,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -146,6 +229,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -175,6 +261,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -191,6 +280,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -223,6 +315,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -237,6 +332,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -268,6 +366,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -303,6 +404,9 @@
               ]
             },
             "description": "Target status"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -329,6 +433,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -345,6 +452,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -371,6 +481,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -387,6 +500,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -413,6 +529,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -436,6 +555,9 @@
               "format": "int64"
             },
             "description": "Purchase order line item id to associate"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -465,6 +587,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -478,7 +603,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FacilityId"
+          }
+        ]
       },
       "get": {
         "operationId": "listPurchaseOrders",
@@ -504,6 +634,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -520,6 +653,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -552,6 +688,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -566,6 +705,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -598,6 +740,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -612,6 +757,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -649,6 +797,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -663,6 +814,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -695,6 +849,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -711,7 +868,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FacilityId"
+          }
+        ]
       }
     },
     "/v1/partners/inventory/purchase_order_receipts/{id}": {
@@ -742,6 +904,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -756,6 +921,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -788,6 +956,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -801,7 +972,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FacilityId"
+          }
+        ]
       }
     },
     "/v1/partners/inventory/parts/{id}": {
@@ -832,6 +1008,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -846,6 +1025,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -875,6 +1057,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -891,6 +1076,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -923,6 +1111,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -937,6 +1128,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -966,6 +1160,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -982,6 +1179,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1014,6 +1214,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1028,6 +1231,9 @@
               "format": "int32"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1057,6 +1263,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1073,6 +1282,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1105,6 +1317,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1119,6 +1334,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1148,6 +1366,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1164,6 +1385,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1196,6 +1420,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1210,6 +1437,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1239,6 +1469,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1255,6 +1488,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1287,6 +1523,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1301,6 +1540,9 @@
               "format": "int64"
             },
             "description": "Numeric identifier of the entity"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1330,6 +1572,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1346,6 +1591,240 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
+          }
+        ]
+      }
+    },
+    "/v1/partners/wrench_mode/events": {
+      "get": {
+        "operationId": "listPartnerWrenchModeEvents",
+        "summary": "List WrenchMode events (work logs)",
+        "description": "Lists WrenchMode events (work logs) for the acting facility: the API key contact's saved facility, or the facility named in the X-Facility-Id header. Same filters as the Supplier API route GET /v1/supplier/wrench_mode/events. When scheduleId is present, pagination is disabled. A present-but-empty CSV filter (e.g. eventTypes=,) is rejected as malformed rather than ignored.",
+        "tags": [
+          "WrenchMode"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrenchModeEventListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input or validation failure (including a malformed date, an unknown event type, or an invalid timezone), an X-Facility-Id value that is not a number, or the API key's contact could not be resolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "parameters": [
+          {
+            "name": "scheduleId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Filter to one WrenchMode schedule. When present, pagination is DISABLED and the schedule's full event timeline is returned."
+          },
+          {
+            "name": "workOrderId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Filter by work order id."
+          },
+          {
+            "name": "serviceCallId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Filter by service call id."
+          },
+          {
+            "name": "locationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Filter by location id."
+          },
+          {
+            "name": "eventTypes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated list of event types. Valid values: began_trip, trip_paused, trip_resumed, arrived, trip_cancelled, drive_note, started_work, ended_work, location_started, location_paused, location_resumed, location_ended. Unknown values are rejected with 400."
+          },
+          {
+            "name": "supplierEmails",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated list of technician emails, matched case-insensitively. (Only the plural key is exposed.)"
+          },
+          {
+            "name": "fromDate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Window start, yyyy-MM-dd. Events from the start of this day are included, in the timezone zone or UTC when timezone is omitted. Malformed dates are rejected with 400."
+          },
+          {
+            "name": "toDate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Window end, yyyy-MM-dd. Events through the end of this day are included, in the timezone zone or UTC when timezone is omitted. Malformed dates are rejected with 400."
+          },
+          {
+            "name": "timezone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "examples": [
+                "America/Chicago"
+              ]
+            },
+            "description": "Optional IANA time zone name, such as America/Chicago or UTC, that fromDate and toDate are read in. fromDate starts at the beginning of that day in the zone, and toDate includes that whole day in the zone. The zone's real day boundaries apply, so a daylight saving change day is 23 or 25 hours long. When omitted, dates are UTC days. Names are case-sensitive. Fixed offsets (-05:00, GMT-5, Z, Etc/GMT+5), abbreviations (CST), and unknown names are rejected with 400."
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/SortBy"
+          },
+          {
+            "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
+          }
+        ]
+      }
+    },
+    "/v1/partners/wrench_mode/events/analytics/{fromDate}/{toDate}": {
+      "get": {
+        "operationId": "getPartnerWrenchHubAnalytics",
+        "summary": "WrenchMode per-technician analytics",
+        "description": "Returns the per-technician drive/work/total time rollup for the acting facility (the API key contact's saved facility, or the facility named in the X-Facility-Id header) over the given window. Same window and filters as the Supplier API route GET /v1/supplier/wrench_mode/events/analytics/{fromDate}/{toDate}. The window may span at most 1 month; both dates are yyyy-MM-dd. Pass timezone to read the dates as days in a named IANA zone instead of UTC days. Drive time includes drives to a home address (home trips, identified by homeAddressId on trip events), such as the drive home at the end of the day or back to a shop mid-day. Events with neither a location nor a home address are ignored.",
+        "tags": [
+          "WrenchMode"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrenchHubUserAnalyticsListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input or validation failure (including a malformed date, a window longer than 1 month, or an invalid timezone), an X-Facility-Id value that is not a number, or the API key's contact could not be resolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fromDate",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Window start, yyyy-MM-dd. The rollup starts at the beginning of this day, in the timezone zone or UTC when timezone is omitted."
+          },
+          {
+            "name": "toDate",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Window end, yyyy-MM-dd, inclusive of the whole day in the timezone zone or UTC when timezone is omitted. At most 1 month after fromDate; the cap is checked on the dates as given."
+          },
+          {
+            "name": "supervisorEmail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional: restrict the rollup to technicians under this supervisor"
+          },
+          {
+            "name": "timezone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "examples": [
+                "America/Chicago"
+              ]
+            },
+            "description": "Optional IANA time zone name, such as America/Chicago or UTC, that fromDate and toDate are read in. fromDate starts at the beginning of that day in the zone, and toDate includes that whole day in the zone. The zone's real day boundaries apply, so a daylight saving change day is 23 or 25 hours long. When omitted, dates are UTC days. Names are case-sensitive. Fixed offsets (-05:00, GMT-5, Z, Etc/GMT+5), abbreviations (CST), and unknown names are rejected with 400."
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1375,6 +1854,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -1401,6 +1883,9 @@
           },
           {
             "$ref": "#/components/parameters/Order"
+          },
+          {
+            "$ref": "#/components/parameters/FacilityId"
           }
         ]
       }
@@ -1466,6 +1951,15 @@
           ]
         },
         "description": "Sort direction"
+      },
+      "FacilityId": {
+        "name": "X-Facility-Id",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "integer"
+        },
+        "description": "Facility to act at for this request only. Must be one of the facilities returned by List accessible facilities. When omitted, the request acts at the API key contact's saved facility."
       }
     },
     "responses": {
@@ -1501,6 +1995,16 @@
       },
       "TooManyRequests": {
         "description": "Rate limit exceeded (10 requests per 20-second window per key)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The X-Facility-Id header names a facility that does not exist or that the API key's contact has no access to (type \"ForbiddenException\")",
         "content": {
           "application/json": {
             "schema": {
@@ -7132,6 +7636,436 @@
           "count",
           "status"
         ]
+      },
+      "SupplierFacility": {
+        "type": "object",
+        "description": "A supplier facility. Only the most commonly used fields are listed; the full facility profile is returned.",
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Facility id. Send it in the X-Facility-Id header to act at this facility."
+          },
+          "name": {
+            "type": "string",
+            "description": "Facility name"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Facility display name"
+          },
+          "status": {
+            "type": "string",
+            "description": "Facility status"
+          }
+        }
+      },
+      "SupplierFacilityListResponse": {
+        "type": "object",
+        "description": "Standard list envelope wrapping an array of SupplierFacility with the total matching count.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Entity type name, \"SupplierFacility\""
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplierFacility"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of records matching the query (not just this page)"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "data",
+          "count",
+          "status"
+        ]
+      },
+      "WrenchModeEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduleId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "supplierEmail": {
+            "type": "string"
+          },
+          "locationId": {
+            "description": "Location the event belongs to. Null on trip events for a drive to a home address (see homeAddressId).",
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workOrderId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serviceCallId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eventType": {
+            "type": "string",
+            "enum": [
+              "began_trip",
+              "trip_paused",
+              "trip_resumed",
+              "arrived",
+              "trip_cancelled",
+              "drive_note",
+              "started_work",
+              "ended_work",
+              "location_started",
+              "location_paused",
+              "location_resumed",
+              "location_ended"
+            ]
+          },
+          "supplierFacilityId": {
+            "type": "integer"
+          },
+          "homeAddressId": {
+            "description": "Home address the technician is driving to. Set only on trip events (began_trip, trip_paused, trip_resumed, trip_cancelled, drive_note, arrived) for a home trip, such as the drive home at the end of the day or back to a shop mid-day. A home trip event has homeAddressId set and no locationId, workOrderId or serviceCallId. Work events (started_work, ended_work, location_*) never carry it.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isDeleted": {
+            "type": "boolean"
+          },
+          "deletedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "ISO 8601 date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "ISO 8601 date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "scheduleId",
+          "supplierEmail",
+          "eventType",
+          "supplierFacilityId",
+          "isDeleted"
+        ]
+      },
+      "WrenchModeEventListResponse": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Entity type label, e.g. \"WrenchModeEvent\". Endpoints that derive it via Scala reflection (most generic list/get endpoints) may return the fully qualified server class name instead (e.g. \"models.workorder.WorkOrder\"); treat this field as informational."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WrenchModeEvent"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of matching records (across all pages)"
+          },
+          "status": {
+            "type": "string",
+            "description": "\"ok\" on success",
+            "enum": [
+              "ok"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "data",
+          "count",
+          "status"
+        ]
+      },
+      "WrenchHubUserAnalytics": {
+        "type": "object",
+        "properties": {
+          "supplierEmail": {
+            "type": "string"
+          },
+          "supplierContact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Contact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "driveTimeMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total drive time in milliseconds over the window"
+          },
+          "workTimeMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total work time in milliseconds over the window"
+          },
+          "totalTimeMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "driveTimeMs + workTimeMs"
+          }
+        },
+        "required": [
+          "supplierEmail",
+          "driveTimeMs",
+          "workTimeMs",
+          "totalTimeMs"
+        ],
+        "description": "Per-technician drive/work/total rollup over the requested window."
+      },
+      "WrenchHubUserAnalyticsListResponse": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Entity type label, e.g. \"WrenchHubUserAnalytics\". Endpoints that derive it via Scala reflection (most generic list/get endpoints) may return the fully qualified server class name instead (e.g. \"models.workorder.WorkOrder\"); treat this field as informational."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WrenchHubUserAnalytics"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of matching records (across all pages)"
+          },
+          "status": {
+            "type": "string",
+            "description": "\"ok\" on success",
+            "enum": [
+              "ok"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "data",
+          "count",
+          "status"
+        ]
+      },
+      "Contact": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "nameGiven": {
+            "type": "string"
+          },
+          "nameFamily": {
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "facilityId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contactType": {
+            "type": "string",
+            "description": "\"buyer\" or \"supplier\""
+          },
+          "isSharedContact": {
+            "type": "boolean"
+          },
+          "readOnlyAccess": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invitedByEmail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invitedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "ISO 8601 date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "epaCertificationType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "epaCertificationNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "ISO 8601 date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "ISO 8601 date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "nameGiven",
+          "nameFamily",
+          "contactType"
+        ],
+        "description": "Contact record (abridged - the full Contact model carries additional fields).",
+        "additionalProperties": true
       }
     }
   }

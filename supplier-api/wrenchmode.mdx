@@ -6,6 +6,8 @@ description: "Pull per-technician drive and work time from WrenchMode: the analy
 
 WrenchMode captures what technicians actually do with their time: driving, working, pausing. The Supplier API exposes it two ways: a **per-technician analytics rollup** for reporting, and the **raw event log** for auditing and per-visit reconstruction.
 
+Internal teams with a partner API key read the same data at `GET /v1/partners/wrench_mode/events` and `GET /v1/partners/wrench_mode/events/analytics/{fromDate}/{toDate}`, with the same filters and analytics window. Only these partner routes accept the `X-Facility-Id` header to act at another facility. The `/v1/supplier/wrench_mode/` routes reject it with `400`. See the [Internal Teams API](/partners-api/introduction).
+
 All examples assume:
 
 ```bash
