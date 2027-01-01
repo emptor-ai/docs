@@ -32,6 +32,33 @@ Keys do not expire on their own. To rotate one, request a new key/shared-secret 
 The **Internal Teams API** section further down this tab uses a **separate partner API key**. Your buyer key will not authenticate against those `/v1/partners/` endpoints. See the [Internal Teams API introduction](/partners-api/introduction) for details.
 </Note>
 
+## Acting at another facility
+
+By default, requests act at your API key contact's saved buyer facility. If your contact has access to more than one facility, send the optional `X-Facility-Id` header to act at a different one for a single request. The header does not change the contact's saved facility.
+
+```bash
+curl -H "X-API-KEY: <your-key>" -H "OW-KEY: <shared-secret>" -H "X-Facility-Id: <facility-id>" \
+  "https://api.useopenwrench.com/api/external/v1/buyer/work_order/work_orders"
+```
+
+These endpoints accept the header:
+
+- `GET /v1/buyer/me`
+- `GET /v1/buyer/work_order/work_orders`, `GET /v1/buyer/work_order/work_orders/count_by`, and `GET /v1/buyer/work_order/work_orders/{id}`
+- `PATCH /v1/buyer/work_order/work_orders/{id}` and `PATCH /v1/buyer/work_order/work_orders/append_notes`
+- `GET /v1/buyer/work_order/work_order_notes/{woId}`
+- `GET /v1/buyer/location/locations`, `GET /v1/buyer/location/locations/count_by`, and `GET /v1/buyer/location/locations/{id}`
+- `GET /v1/buyer/private_network/buyer_supplier_relationships/ranked/{locationId}/{problemTypeId}`
+- `GET /v1/buyer/supplier_facilities`
+
+With the header, `GET /v1/buyer/me` returns the facility the request acts at, so you can use it to check an id before other calls.
+
+OpenWrench rejects the header in these cases:
+
+- **Unsupported endpoint.** Any endpoint not listed above returns `400` with `X-Facility-Id is not supported on this endpoint`.
+- **Not a number.** A value that is not a facility id returns `400` with `X-Facility-Id must be a facility id`.
+- **No access.** A facility that doesn't exist, or that your contact has no access to, returns `403` with `You do not have access to facility id: <id>`.
+
 ## Rate limits
 
 10 requests per 20-second window per key. Beyond that you'll receive `429 Too Many Requests`. Wait at least 20 seconds before retrying, and space background jobs (such as full paginated exports) so they stay under the cap.
@@ -66,7 +93,7 @@ Errors:
 { "message": "Human-readable message", "type": "NotFoundException", "status": "error", "traceId": "abc123def45" }
 ```
 
-`401` means a missing or invalid key; `400` covers bad input, bad filters, and permission denials; `429` is the rate limit.
+`401` means a missing or invalid key; `400` covers bad input, bad filters, and permission denials; `403` means the `X-Facility-Id` header names a facility you can't act at; `429` is the rate limit.
 
 ## Pagination and filtering
 
